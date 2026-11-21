@@ -171,27 +171,88 @@ final class FormIntakeUITests: XCTestCase {
         XCTAssertEqual(name.value as? String, "陈平宁")
     }
 
-    @MainActor func testBothParticipantsCanBeEditedInlineBeforeOneConfirmation() throws {
+    @MainActor func testConfirmingRelationshipIntakeSavesBothNewPeopleByDefault() {
+        continueAfterFailure = false
         let app = launchFreshApp()
-        send("我们两个人的合作关系如何安排？姓名：陈平，男，1992年6月15日08:30出生，出生时区Asia/Shanghai；姓名：王安，女，1994年3月12日14:00出生，出生时区Asia/Shanghai", in: app)
-        XCTAssertTrue(app.scrollViews["intakeFormScroll"].waitForExistence(timeout: 15))
+        send("算一下我今年的感情发展", in: app)
+        let form = app.scrollViews["intakeFormScroll"]
+        XCTAssertTrue(form.waitForExistence(timeout: 15))
+        let aliases = form.textFields.matching(identifier: "profileAlias")
+        XCTAssertEqual(aliases.count, 1, "The first personal reading opens with a participant ready to fill in")
+        let first = aliases.element(boundBy: 0)
+        reveal(first, in: app)
+        first.tap(); first.typeText("感情甲\n")
+
+        let addPerson = form.buttons["addParticipant"]
+        reveal(addPerson, in: app)
+        addPerson.tap()
+        XCTAssertEqual(aliases.count, 2)
+        let second = aliases.element(boundBy: 1)
+        reveal(second, in: app)
+        second.tap(); second.typeText("感情乙\n")
+
+        let keepProfiles = form.switches["keepNewProfiles"]
+        reveal(keepProfiles, in: app)
+        XCTAssertEqual(keepProfiles.value as? String, "1")
+        let confirm = app.buttons["confirmIntake"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        confirm.tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 10))
+
+        app.tabBars.buttons["数据"].tap()
+        let people = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "profileRow-"))
+        for name in ["感情甲", "感情乙"] {
+            let saved = people.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(saved.waitForExistence(timeout: 10))
+            XCTAssertFalse(saved.label.contains("本人"), "Saving a profile does not assign the self profile")
+        }
+        XCTAssertEqual(people.count, 2)
+    }
+
+    @MainActor func testBothParticipantsCanBeEditedInlineBeforeOneConfirmation() {
+        continueAfterFailure = false
+        let app = launchFreshApp()
+        send("只用六爻看看我们两个人的合作关系如何安排？", in: app)
+        let form = app.scrollViews["intakeFormScroll"]
+        XCTAssertTrue(form.waitForExistence(timeout: 15))
         XCTAssertEqual(app.scrollViews.matching(identifier: "intakeFormScroll").count, 1)
-        XCTAssertEqual(app.textFields.matching(identifier: "profileAlias").count, 2)
         XCTAssertEqual(app.buttons.matching(identifier: "confirmIntake").count, 1)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "editParticipant-")).count, 0)
 
-        let first = try participantForm(named: "陈平", in: app)
-        let second = try participantForm(named: "王安", in: app)
-        let firstAlias = first.textFields["profileAlias"]
+        let addParticipant = form.buttons["addParticipant"]
+        reveal(addParticipant, in: app)
+        addParticipant.tap()
+        let aliases = form.textFields.matching(identifier: "profileAlias")
+        XCTAssertEqual(aliases.count, 1)
+        let firstAlias = aliases.element(boundBy: 0)
         reveal(firstAlias, in: app)
         firstAlias.tap(); firstAlias.typeText("工作甲\n")
-        let secondAlias = second.textFields["profileAlias"]
+        reveal(addParticipant, in: app)
+        addParticipant.tap()
+        XCTAssertEqual(aliases.count, 2)
+        let secondAlias = aliases.element(boundBy: 1)
         reveal(secondAlias, in: app)
         secondAlias.tap(); secondAlias.typeText("工作乙\n")
         XCTAssertEqual(firstAlias.value as? String, "工作甲")
         XCTAssertEqual(secondAlias.value as? String, "工作乙")
         XCTAssertEqual(app.scrollViews.matching(identifier: "intakeFormScroll").count, 1)
         capture("two-participants-inline-one-form", in: app)
+        let keepProfiles = form.switches["keepNewProfiles"]
+        reveal(keepProfiles, in: app)
+        XCTAssertEqual(keepProfiles.value as? String, "1")
+        keepProfiles.tap()
+        XCTAssertEqual(keepProfiles.value as? String, "0")
+        dismissReadingDetailsSheet(in: app)
+        let resume = app.buttons["openIntake"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        resume.tap()
+        XCTAssertTrue(form.waitForExistence(timeout: 10))
+        reveal(keepProfiles, in: app)
+        XCTAssertEqual(keepProfiles.value as? String, "0")
+        XCTAssertEqual(firstAlias.value as? String, "工作甲")
+        XCTAssertEqual(secondAlias.value as? String, "工作乙")
+
         let confirm = app.buttons["confirmIntake"]
         reveal(confirm, in: app)
         confirm.tap()
@@ -256,16 +317,6 @@ final class FormIntakeUITests: XCTestCase {
     @MainActor private func waitUntilReadyToSend(in app: XCUIApplication) {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "发送问题"), object: app.buttons["sendQuestion"])
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
-    }
-
-    @MainActor private func participantForm(named name: String, in app: XCUIApplication) throws -> XCUIElement {
-        let remove = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "removeParticipant-", "移除" + name)).firstMatch
-        XCTAssertTrue(remove.exists)
-        let id = String(remove.identifier.dropFirst("removeParticipant-".count))
-        _ = try XCTUnwrap(UUID(uuidString: id))
-        let container = app.otherElements["participantForm-" + id]
-        XCTAssertTrue(container.exists)
-        return container
     }
 
     @MainActor private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {

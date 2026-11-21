@@ -236,9 +236,11 @@ struct OraclePlan: Codable, Sendable {
     var preparationNotes: [String]? = nil
     var pendingAnswer: String? = nil
     var collectionDeclined: Bool? = nil
-    /// Unsubmitted form drafts are independent of the permanent people directory.
+    /// Form participants and their retention choices stay local until confirmation.
     var draftParticipants: [OracleProfile]? = nil
     var draftEditedFields: [UUID: Set<OracleField>]? = nil
+    var draftKeepNewProfiles: Bool? = nil
+    var draftNewProfileIDs: Set<UUID>? = nil
     var profileCorrection: ProfileCorrectionIntake? = nil
     var draftNumbers: [Int]? = nil
     /// The casting place belongs to the question, independently of its people.

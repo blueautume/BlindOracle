@@ -186,12 +186,15 @@ struct ChatView: View {
                 if store.showIntake, let plan = store.pendingPlan {
                     let sessionID = store.intakeSessionID
                     GroupIntakeView(plan: plan, profiles: store.intakeParticipants, numbers: store.intakeNumbers,
-                                    castingProfile: store.intakeCastingProfile, onDraftChange: { profiles, numbers, castingProfile, editedFields in
+                                    castingProfile: store.intakeCastingProfile, onDraftChange: {
+                        profiles, numbers, castingProfile, editedFields, keepNewProfiles, newProfileIDs in
                         store.saveIntakeDraft(profiles: profiles, numbers: numbers, castingProfile: castingProfile,
-                                              editedFields: editedFields, sessionID: sessionID)
-                    }, onConfirm: { profiles, numbers, castingProfile, editedFields in
+                                              editedFields: editedFields, keepNewProfiles: keepNewProfiles,
+                                              newProfileIDs: newProfileIDs, sessionID: sessionID)
+                    }, onConfirm: { profiles, numbers, castingProfile, editedFields, keepNewProfiles, newProfileIDs in
                         store.confirmGroupIntake(profiles: profiles, numbers: numbers, castingProfile: castingProfile,
-                                                 editedFields: editedFields, sessionID: sessionID)
+                                                 editedFields: editedFields, keepNewProfiles: keepNewProfiles,
+                                                 newProfileIDs: newProfileIDs, sessionID: sessionID)
                     }).id(sessionID)
                 } else if let session = store.pendingInteraction {
                     OracleInteractionView(session: session, onProgress: { response in

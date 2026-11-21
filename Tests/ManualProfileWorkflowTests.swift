@@ -122,7 +122,8 @@ final class ManualProfileWorkflowTests: XCTestCase {
 
         let people = [try person("临时甲"), try person("临时乙", date: "1995-03-11", clock: "10:30")]
         let ids = people.map(\.id)
-        store.saveIntakeDraft(profiles: people, numbers: [], sessionID: store.intakeSessionID)
+        store.saveIntakeDraft(profiles: people, numbers: [], keepNewProfiles: false, newProfileIDs: Set(ids),
+                              sessionID: store.intakeSessionID)
         store.send("把临时甲的生日改成2001年1月1日")
         XCTAssertTrue(store.showIntake)
         XCTAssertEqual(store.pendingPlan?.profileCorrection?.isStandalone, false)
@@ -130,6 +131,8 @@ final class ManualProfileWorkflowTests: XCTestCase {
         XCTAssertEqual(store.intakeParticipants.first?.birthDateText, people.first?.birthDateText)
         let resumed = OracleStore(vault: vault, bootstrapCredential: false)
         XCTAssertEqual(resumed.intakeParticipants.map(\.id), ids)
+        XCTAssertEqual(resumed.pendingPlan?.draftKeepNewProfiles, false)
+        XCTAssertEqual(resumed.pendingPlan?.draftNewProfileIDs, Set(ids))
         XCTAssertTrue(resumed.profiles.isEmpty)
         XCTAssertTrue(resumed.confirmGroupIntake(profiles: resumed.intakeParticipants, numbers: [], sessionID: resumed.intakeSessionID))
         try await waitUntilIdle(resumed)
@@ -145,6 +148,7 @@ final class ManualProfileWorkflowTests: XCTestCase {
         XCTAssertTrue(resumed.showIntake)
         XCTAssertEqual(resumed.pendingPlan?.question, original.input.question)
         XCTAssertEqual(resumed.intakeParticipants.map(\.id), ids)
+        XCTAssertEqual(resumed.pendingPlan?.draftNewProfileIDs, [])
         XCTAssertTrue(resumed.profiles.isEmpty, "重算指令不能变成人员档案")
         XCTAssertTrue(resumed.confirmGroupIntake(profiles: resumed.intakeParticipants, numbers: [], sessionID: resumed.intakeSessionID))
         try await waitUntilIdle(resumed)
@@ -153,6 +157,23 @@ final class ManualProfileWorkflowTests: XCTestCase {
         XCTAssertEqual(resumed.runs.last?.input.readingParticipants.map(\.id), ids)
         XCTAssertTrue(resumed.profiles.isEmpty)
         XCTAssertTrue(vault.load([OracleProfile].self, from: "profiles", fallback: []).isEmpty)
+    }
+
+    func testOptingOutStillSavesExplicitEditsToExistingProfiles() throws {
+        let saved = try person("陈平")
+        let (store, vault) = try fixture(with: [saved])
+        let edited = try changingBirthTime(of: saved, to: "18:45")
+        let added = try person("李岚", date: "1995-03-11")
+        store.pendingPlan = OraclePlan(intent: "合看", subject: "多人", methods: [.tarot], requiredFields: [],
+                                       note: "", question: "看看两人的关系")
+        XCTAssertTrue(store.confirmGroupIntake(profiles: [edited, added], numbers: [],
+                                               editedFields: [saved.id: [.birthTime]], keepNewProfiles: false,
+                                               newProfileIDs: [added.id]))
+
+        let stored = vault.load([OracleProfile].self, from: "profiles", fallback: [])
+        XCTAssertEqual(stored.map(\.id), [saved.id])
+        XCTAssertEqual(stored.first?.birthTimeText, "18:45")
+        XCTAssertEqual(store.pendingInteraction?.input.readingParticipants.map(\.id), [saved.id, added.id])
     }
 
     private func temporaryVault() throws -> LocalVault {

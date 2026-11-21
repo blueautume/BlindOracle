@@ -140,11 +140,12 @@ final class FormIntakeTests: XCTestCase {
     }
 
     @MainActor func testOneCompleteSubmissionStartsCalculationOnceWithoutASecondChatConfirmation() async throws {
-        let store = OracleStore(vault: try temporaryVault(), bootstrapCredential: false)
+        let vault = try temporaryVault()
+        let store = OracleStore(vault: vault, bootstrapCredential: false)
         let person = try person()
         store.pendingPlan = plan([.bazi], people: [person], strict: true)
         store.showIntake = true
-        XCTAssertTrue(store.confirmGroupIntake(profiles: [person], numbers: []))
+        XCTAssertTrue(store.confirmGroupIntake(profiles: [person], numbers: [], newProfileIDs: [person.id]))
         XCTAssertEqual(store.phase, .calculating)
         XCTAssertFalse(store.showIntake)
         XCTAssertNil(store.pendingPlan)
@@ -153,9 +154,13 @@ final class FormIntakeTests: XCTestCase {
         XCTAssertEqual(store.runs.count, 1)
         XCTAssertEqual(store.runs[0].input.readingParticipants.map(\.id), [person.id])
         XCTAssertEqual(store.runs[0].input.readingParticipants.first?.birthTimeText, "08:30")
-        XCTAssertTrue(store.profiles.isEmpty, "Confirming a temporary person never creates a saved profile.")
-        XCTAssertFalse(store.confirmGroupIntake(profiles: [person], numbers: []))
+        XCTAssertEqual(store.profiles.map(\.id), [person.id])
+        XCTAssertFalse(store.confirmGroupIntake(profiles: [person], numbers: [], newProfileIDs: [person.id]))
         XCTAssertEqual(store.runs.count, 1)
+        let restarted = OracleStore(vault: vault, bootstrapCredential: false)
+        XCTAssertEqual(restarted.profiles.map(\.id), [person.id])
+        XCTAssertEqual(restarted.profiles.first?.birthTimeText, "08:30")
+        XCTAssertNil(restarted.selfProfileID)
     }
 
     @MainActor func testStrictMissingFieldsStayInTheFormAndReportEveryRequiredGapTogether() async throws {
@@ -163,8 +168,9 @@ final class FormIntakeTests: XCTestCase {
         let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "张三")], to: []).profiles.first)
         let pending = plan([.ziwei], people: [person], strict: true)
         store.pendingPlan = pending; store.showIntake = true
-        XCTAssertFalse(store.confirmGroupIntake(profiles: [person], numbers: []))
+        XCTAssertFalse(store.confirmGroupIntake(profiles: [person], numbers: [], newProfileIDs: [person.id]))
         XCTAssertTrue(store.showIntake)
+        XCTAssertTrue(store.profiles.isEmpty)
         XCTAssertTrue(store.runs.isEmpty)
         XCTAssertNil(store.pendingInteraction)
         XCTAssertNotNil(store.pendingPlan)
@@ -211,15 +217,19 @@ final class FormIntakeTests: XCTestCase {
     }
 
     @MainActor func testAnonymousPairCanConfirmTarotWithoutBirthDataOrNames() throws {
-        let store = OracleStore(vault: try temporaryVault(), bootstrapCredential: false)
+        let vault = try temporaryVault()
+        let store = OracleStore(vault: vault, bootstrapCredential: false)
         let first = OracleProfile(), second = OracleProfile(alias: "同事")
         store.pendingPlan = plan([.tarot], people: [first, second], strict: true)
-        XCTAssertTrue(store.confirmGroupIntake(profiles: [first, second], numbers: []))
+        XCTAssertTrue(store.confirmGroupIntake(profiles: [first, second], numbers: [], newProfileIDs: [first.id, second.id]))
         let pending = try XCTUnwrap(store.pendingInteraction)
         XCTAssertEqual(pending.requests.map(\.kind), [.tarot])
         XCTAssertEqual(pending.input.readingParticipants.map(\.id), [first.id, second.id])
         XCTAssertEqual(pending.plan.participantNames, [first.participantLabel, "同事"])
-        XCTAssertTrue(store.profiles.isEmpty)
+        let restarted = OracleStore(vault: vault, bootstrapCredential: false)
+        XCTAssertEqual(restarted.profiles.map(\.id), [first.id, second.id])
+        XCTAssertTrue(restarted.profiles.allSatisfy { $0.isAnonymousRecord == true })
+        XCTAssertNil(restarted.selfProfileID)
     }
 
     @MainActor func testMissingBirthFactsCanUseANonPersonalMethodWithoutInventingBirthData() async throws {

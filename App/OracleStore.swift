@@ -230,13 +230,17 @@ struct CastingLocationDraft: Equatable, Sendable {
             notice = L10n.text("这份档案已变动，请回到留存资料重新打开。", "This profile has changed. Reopen it from Saved profiles.")
             return false
         }
-        var copy = ProfileDirectory.assigningDefaultBirthTimeZone(to: value)
-        copy.updatedAt = Date()
-        copy.isAnonymousRecord = copy.resolvedName.isEmpty ? true : nil
+        let copy = profileForDirectory(value)
         var updated = profiles
         if let index { updated[index] = copy }
         else { updated.append(copy) }
         return writeProfileDirectory(updated)
+    }
+    private func profileForDirectory(_ profile: OracleProfile) -> OracleProfile {
+        var saved = ProfileDirectory.assigningDefaultBirthTimeZone(to: profile)
+        saved.updatedAt = Date()
+        saved.isAnonymousRecord = saved.resolvedName.isEmpty ? true : nil
+        return saved
     }
     @discardableResult func setSelfProfile(id: UUID) -> Bool {
         guard profiles.contains(where: { $0.id == id }) else { return false }
@@ -677,11 +681,14 @@ struct CastingLocationDraft: Equatable, Sendable {
     }
 
     func saveIntakeDraft(profiles: [OracleProfile], numbers: [Int], castingProfile: OracleProfile? = nil,
-                         editedFields: [UUID: Set<OracleField>] = [:], sessionID: UUID) {
+                         editedFields: [UUID: Set<OracleField>] = [:], keepNewProfiles: Bool? = nil,
+                         newProfileIDs: Set<UUID>? = nil, sessionID: UUID) {
         guard sessionID == intakeSessionID, var plan = pendingPlan, !isBusy else { return }
         initializeCastingProfile(in: &plan)
         plan.draftParticipants = profiles
         plan.draftEditedFields = editedFields
+        plan.draftKeepNewProfiles = keepNewProfiles ?? plan.draftKeepNewProfiles
+        plan.draftNewProfileIDs = (newProfileIDs ?? plan.draftNewProfileIDs)?.intersection(profiles.map(\.id))
         plan.draftNumbers = numbers
         if let castingProfile { plan.castingProfile = CastingLocationDraft(profile: castingProfile).profile }
         pendingPlan = plan
@@ -756,6 +763,13 @@ struct CastingLocationDraft: Equatable, Sendable {
         // Legacy field-by-field preparations reopen as one complete form.
         plan.preparationStage = .collecting
         plan.requestedProfileID = nil; plan.requestedFields = nil
+        if plan.draftNewProfileIDs == nil, let drafts = plan.draftParticipants, !drafts.isEmpty {
+            // Old drafts have no provenance. Exclude participants already used in a reading.
+            var knownIDs = Set(profiles.map(\.id))
+            for run in runs { knownIDs.formUnion(run.input.readingParticipants.map(\.id)) }
+            knownIDs.formUnion((plan.reviewedParticipants ?? []).map(\.id))
+            plan.draftNewProfileIDs = Set(drafts.map(\.id)).subtracting(knownIDs)
+        }
         plan.reviewedParticipants = nil; plan.pendingAnswer = nil
         let people = initialIntakeParticipants(for: plan)
         let report = ReadingPreparationPolicy.evaluate(plan: plan, participants: people, descriptors: registry.descriptors,
@@ -780,6 +794,13 @@ struct CastingLocationDraft: Equatable, Sendable {
     private func preparationParticipants(for plan: OraclePlan) -> [OracleProfile] {
         let people = defaultParticipants(for: plan)
         return plan.collectionDeclined == true && plan.subject == "多人" && people.count < 2 ? [] : people
+    }
+
+    private func copyParticipantDraft(from previous: OraclePlan, to plan: inout OraclePlan) {
+        plan.draftParticipants = previous.draftParticipants
+        plan.draftEditedFields = previous.draftEditedFields
+        plan.draftNewProfileIDs = previous.draftNewProfileIDs
+        plan.draftKeepNewProfiles = previous.draftKeepNewProfiles
     }
 
     private func initialIntakeParticipants(for plan: OraclePlan) -> [OracleProfile] {
@@ -898,6 +919,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         let hadMeihua = base.plan.methods.contains(.meihua) || base.results.contains(where: { $0.method == .meihua })
         let numbers = castingNumbers(for: plan, supplied: hadMeihua ? base.input.numbers : [])
         plan.draftParticipants = people; plan.draftNumbers = numbers
+        plan.draftNewProfileIDs = (plan.draftNewProfileIDs ?? []).intersection(people.map(\.id))
         let input = supplementInput(base: base, plan: plan, participants: people, numbers: numbers)
         let reused = reusableResults(input: input, plan: plan)
         let report = ReadingPreparationPolicy.evaluate(plan: plan, participants: people, descriptors: registry.descriptors,
@@ -915,6 +937,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         }
         plan.omittedMethods = report.omissions; plan.preparationNotes = preparationNotes(report)
         plan.reviewedParticipants = people; plan.draftParticipants = nil; plan.draftNumbers = nil
+        plan.draftNewProfileIDs = nil
         messages.append(ChatMessage(role: .assistant, content: L10n.text("沿用已有结果，只补充新增方法或资料变化后需要更新的部分。", "I’ll keep the existing results and add what’s needed for the new methods or updated details."), kind: .intake))
         activityMessageID = messages.last?.id
         launchPreparedReading(input: input, plan: plan)
@@ -1246,6 +1269,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             if changesMethod {
                 var pending = session.plan
                 pending.draftParticipants = session.input.readingParticipants
+                pending.draftNewProfileIDs = []
                 pending.draftNumbers = session.input.numbers
                 pending.castingProfile = CastingLocationDraft(profile: session.input.profile).profile
                 pendingPlan = pending; pendingInteraction = nil; showInteraction = false
@@ -1297,6 +1321,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                               requiredFields: run.plan.requiredFields, note: "", question: run.input.question)
         plan.action = "intake"
         plan.draftParticipants = participantsForRecast(from: run)
+        plan.draftNewProfileIDs = []
         plan.participantIDs = plan.draftParticipants?.map(\.id)
         plan.participantNames = plan.draftParticipants?.map(\.participantLabel)
         plan.relationship = run.input.relationship
@@ -1369,8 +1394,8 @@ struct CastingLocationDraft: Equatable, Sendable {
 
     private func explainManualProfileEntry() {
         messages.append(ChatMessage(role: .assistant, content: L10n.text(
-            "你可以在「数据 → 留存资料」新增或编辑档案。只用于这次问事的人，可以在问事单里手动添加。",
-            "Add or edit saved profiles under Data → Saved profiles. To include someone once, add them in the reading form.")))
+            "你可以在「数据 → 留存资料」新增或编辑档案。问事单默认留存新增人员。只用于本次问事时，可以关闭留存开关。",
+            "Add or edit saved profiles under Data → Saved profiles. The reading form saves new profiles by default. Turn off saving to use them for this reading only.")))
         activityMessageID = messages.last?.id
         progress(L10n.text("人员档案由你管理", "You manage your profiles"), state: .completed)
         showIntake = false
@@ -1392,6 +1417,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         let selected = defaultParticipants(for: plan) + temporary
         if selected.count > 1 { plan.subject = "多人" }
         plan.draftParticipants = selected
+        plan.draftNewProfileIDs = Set(temporary.map(\.id))
     }
 
     private func planQuestion(_ message: ChatMessage) {
@@ -1447,6 +1473,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                 if matches.count == 1, let person = profiles.first(where: { $0.id == matches.first }) {
                     pending.participantIDs = [person.id]; pending.participantNames = [person.participantLabel]
                     pending.draftParticipants = nil
+                    pending.draftNewProfileIDs = nil
                     prepareConversation(pending); return
                 }
             }
@@ -1567,8 +1594,12 @@ struct CastingLocationDraft: Equatable, Sendable {
                         plan.participantIDs = source.input.readingParticipants.map(\.id)
                         plan.participantNames = source.input.readingParticipants.map(\.participantLabel)
                         plan.draftParticipants = participantsForRecast(from: source)
+                        plan.draftNewProfileIDs = []
                         plan.relationship = plan.relationship ?? source.input.relationship
-                    } else { plan.draftParticipants = nil }
+                    } else {
+                        plan.draftParticipants = nil
+                        plan.draftNewProfileIDs = nil
+                    }
                     // A short redraw command refers to the selected turn's
                     // question, which can already be more specific than the
                     // old cast. Do not roll that target back to run.input.
@@ -1612,6 +1643,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                 fresh.tarotClarification = nil
                 if previousPlan == nil, let original = base ?? currentRun {
                     fresh.draftParticipants = participantsForRecast(from: original)
+                    fresh.draftNewProfileIDs = []
                 }
                 enforceRequestedMethods(&fresh, text: text, keepsPendingScope: keepsPendingScope)
                 captureCastingPreferences(in: &fresh)
@@ -1715,7 +1747,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                 plan.question = questionUpdatingMethods(previous.question, from: previous.methods, to: plan.methods)
                 plan.subject = previous.subject; plan.relationship = previous.relationship
                 plan.participantIDs = previous.participantIDs; plan.participantNames = previous.participantNames
-                plan.draftParticipants = previous.draftParticipants
+                copyParticipantDraft(from: previous, to: &plan)
                 plan.castingProfile = previous.castingProfile
                 if plan.methods.contains(.meihua) { plan.draftNumbers = previous.draftNumbers }
                 plan.action = "intake"
@@ -1731,7 +1763,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                 plan.question = questionUpdatingMethods(previous.question, from: previous.methods, to: plan.methods)
                 if target.names.isEmpty, !target.includesSelf, !target.refersToOther {
                     plan.participantIDs = previous.participantIDs; plan.participantNames = previous.participantNames
-                    plan.draftParticipants = pendingPlan?.draftParticipants
+                    copyParticipantDraft(from: previous, to: &plan)
                 }
                 if plan.methods.contains(.meihua) { plan.draftNumbers = previous.draftNumbers }
                 plan.castingProfile = previous.castingProfile
@@ -1890,6 +1922,7 @@ struct CastingLocationDraft: Equatable, Sendable {
 
     @discardableResult func confirmGroupIntake(profiles submittedProfiles: [OracleProfile], numbers submittedNumbers: [Int],
                                                castingProfile: OracleProfile? = nil, editedFields: [UUID: Set<OracleField>] = [:],
+                                               keepNewProfiles: Bool? = nil, newProfileIDs: Set<UUID>? = nil,
                                                sessionID: UUID? = nil) -> Bool {
         guard var plan = pendingPlan, !isBusy,
               sessionID == nil || sessionID == intakeSessionID else { return false }
@@ -1905,6 +1938,10 @@ struct CastingLocationDraft: Equatable, Sendable {
         let numbers = castingNumbers(for: plan, supplied: submittedNumbers)
         plan.draftParticipants = participants; plan.draftNumbers = numbers
         plan.draftEditedFields = editedFields
+        let shouldKeepNewProfiles = keepNewProfiles ?? plan.draftKeepNewProfiles ?? true
+        let submittedNewIDs = (newProfileIDs ?? plan.draftNewProfileIDs ?? []).intersection(seen)
+        plan.draftKeepNewProfiles = shouldKeepNewProfiles
+        plan.draftNewProfileIDs = submittedNewIDs
         pendingPlan = plan
         let standalone = plan.profileCorrection?.isStandalone == true
         if standalone {
@@ -1970,6 +2007,11 @@ struct CastingLocationDraft: Equatable, Sendable {
             intakeError = issues.filter { seenIssues.insert($0).inserted }.joined(separator: "\n")
             notice = intakeError; showIntake = true; phase = .awaitingIntake; persist(); return false
         }
+        if shouldKeepNewProfiles, !submittedNewIDs.isEmpty {
+            let savedIDs = Set(directory.map(\.id))
+            let additions = participants.filter { submittedNewIDs.contains($0.id) && !savedIDs.contains($0.id) }
+            directory.append(contentsOf: additions.map(profileForDirectory))
+        }
         guard directory == profiles || writeProfileDirectory(directory) else { intakeError = notice; return false }
         intakeError = nil; notice = nil
         plan.participantIDs = participants.map(\.id)
@@ -1982,6 +2024,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         plan.preparationNotes = preparationNotes(report)
         plan.reviewedParticipants = participants; plan.preparationStage = .confirming
         plan.draftParticipants = nil; plan.draftNumbers = nil; plan.draftEditedFields = nil
+        plan.draftKeepNewProfiles = nil; plan.draftNewProfileIDs = nil
         plan.profileCorrection = nil
         messages.append(ChatMessage(role: .user, content: L10n.text("已核对问事资料，开始推演。", "I’ve reviewed the details. Start the reading.")))
         let legacyStyle = ["蓍草", "大衍"].contains { plan.question.contains($0) }

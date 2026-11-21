@@ -8,17 +8,21 @@ struct GroupIntakeView: View {
         let numbers: [Int]
         let castingProfile: OracleProfile
         let editedFields: [UUID: Set<OracleField>]
+        let keepNewProfiles: Bool
+        let newProfileIDs: Set<UUID>
     }
 
     let plan: OraclePlan
-    let onDraftChange: (([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>]) -> Void)?
-    let onConfirm: ([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>]) -> Bool
+    let onDraftChange: (([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>], Bool, Set<UUID>) -> Void)?
+    let onConfirm: ([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>], Bool, Set<UUID>) -> Bool
     private let draftNumbers: [Int]
     @EnvironmentObject private var store: OracleStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var drafts: [UUID: ProfileFormDraft]
     @State private var selectedIDs: [UUID]
+    @State private var keepNewProfiles: Bool
+    @State private var newProfileIDs: Set<UUID>
     @State private var casting: CastingLocationDraft
     @State private var hasShownCastingLocation = false
     @StateObject private var castingLocation = LocationService()
@@ -31,8 +35,8 @@ struct GroupIntakeView: View {
     @State private var savedDraft: DraftSnapshot?
 
     init(plan: OraclePlan, profiles: [OracleProfile], numbers: [Int] = [], castingProfile: OracleProfile?,
-         onDraftChange: (([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>]) -> Void)? = nil,
-         onConfirm: @escaping ([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>]) -> Bool) {
+         onDraftChange: (([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>], Bool, Set<UUID>) -> Void)? = nil,
+         onConfirm: @escaping ([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>], Bool, Set<UUID>) -> Bool) {
         self.plan = plan; self.onDraftChange = onDraftChange; self.onConfirm = onConfirm
         self.draftNumbers = numbers
         var values: [UUID: ProfileFormDraft] = [:]
@@ -45,6 +49,8 @@ struct GroupIntakeView: View {
         }
         _drafts = State(initialValue: values)
         _selectedIDs = State(initialValue: ids)
+        _keepNewProfiles = State(initialValue: plan.draftKeepNewProfiles ?? true)
+        _newProfileIDs = State(initialValue: plan.draftNewProfileIDs ?? [])
         _casting = State(initialValue: CastingLocationDraft(profile: castingProfile ?? plan.castingProfile ?? OracleProfile()))
     }
 
@@ -61,6 +67,7 @@ struct GroupIntakeView: View {
             return draft.draftProfile
         }
     }
+    private var selectedNewProfileIDs: Set<UUID> { newProfileIDs.intersection(selectedIDs) }
     private var report: ReadingPreparationReport {
         let participants = selectedProfiles.map(ProfileDirectory.assigningDefaultBirthTimeZone(to:))
         return ReadingPreparationPolicy.evaluate(plan: plan, participants: participants, descriptors: store.registry.descriptors,
@@ -85,7 +92,7 @@ struct GroupIntakeView: View {
     }
     private var draftSnapshot: DraftSnapshot {
         DraftSnapshot(profiles: selectedProfiles, numbers: draftNumbers, castingProfile: casting.profile,
-                      editedFields: editedFields)
+                      editedFields: editedFields, keepNewProfiles: keepNewProfiles, newProfileIDs: selectedNewProfileIDs)
     }
 
     private var availableSavedPeople: [OracleProfile] {
@@ -120,15 +127,14 @@ struct GroupIntakeView: View {
                             selectedPeople
                             if !standaloneCorrection {
                                 Button(action: addPerson) {
-                                    Label(L10n.text("添加临时人员", "Add a person for this reading"), systemImage: "person.badge.plus")
+                                    Label(L10n.text("添加人员", "Add a person"), systemImage: "person.badge.plus")
                                         .font(.system(size: 14, design: .serif)).frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(17).foregroundStyle(InkTheme.cinnabar)
                                         .background(.white.opacity(0.45), in: RoundedRectangle(cornerRadius: 13))
                                         .overlay(RoundedRectangle(cornerRadius: 13).stroke(InkTheme.line, lineWidth: 0.7))
                                 }.buttonStyle(.plain).accessibilityIdentifier("addParticipant")
+                                profileRetention
                                 preparationCard
-                                Text(L10n.text("确认后会保存对已有档案的修改。临时人员仅用于本次问事。", "Confirmation saves your edits to existing profiles. Temporary participants are for this reading only."))
-                                    .font(.system(size: 11)).lineSpacing(4).foregroundStyle(InkTheme.secondary)
                             }
                         }.padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
                     }.scrollDismissesKeyboard(.interactively).accessibilityIdentifier("intakeFormScroll")
@@ -176,6 +182,7 @@ struct GroupIntakeView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { saveUnsubmittedDraft() }
             }
+            .onChange(of: keepNewProfiles) { _, _ in saveUnsubmittedDraft() }
             .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
                 saveUnsubmittedDraft()
             }
@@ -206,7 +213,8 @@ struct GroupIntakeView: View {
         let snapshot = draftSnapshot
         guard savedDraft != snapshot else { return }
         savedDraft = snapshot
-        onDraftChange(snapshot.profiles, snapshot.numbers, snapshot.castingProfile, snapshot.editedFields)
+        onDraftChange(snapshot.profiles, snapshot.numbers, snapshot.castingProfile, snapshot.editedFields,
+                      snapshot.keepNewProfiles, snapshot.newProfileIDs)
     }
 
     private var hasCastingLocation: Bool {
@@ -404,7 +412,7 @@ struct GroupIntakeView: View {
             if selectedIDs.isEmpty {
                 Text(standaloneCorrection ? L10n.text("请先选择一份已有档案。", "Choose an existing profile first.")
                      : minimumCount == 0 ? L10n.text("此次可以只看事情本身，也可选取人员资料。", "You can read for the question alone or include someone’s profile.")
-                     : L10n.text("请选取已有档案，或添加临时人员。", "Choose a saved profile or add a temporary participant."))
+                     : L10n.text("请选取已有档案，或添加人员。", "Choose a saved profile or add a person."))
                     .font(.system(size: 13, design: .serif)).lineSpacing(5).foregroundStyle(InkTheme.secondary)
             }
             ForEach(selectedIDs, id: \.self) { id in
@@ -424,6 +432,22 @@ struct GroupIntakeView: View {
                 }.accessibilityElement(children: .contain).accessibilityIdentifier("participantForm-\(id.uuidString)")
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("selectedParticipants")
+    }
+
+    private var profileRetention: some View {
+        PaperCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(L10n.text("将新增人员留存到本机", "Save new profiles on this device"), isOn: $keepNewProfiles)
+                    .font(.system(size: 14, design: .serif))
+                    .tint(InkTheme.sage)
+                    .accessibilityIdentifier("keepNewProfiles")
+                Text(L10n.text("关闭后，新增人员仅用于本次问事。确认后仍会保存你对已有档案的修改。",
+                               "Turn this off to use new participants for this reading only. Confirming still saves your edits to existing profiles."))
+                    .font(.system(size: 11))
+                    .lineSpacing(4)
+                    .foregroundStyle(InkTheme.secondary)
+            }
+        }
     }
 
     private var preparationCard: some View {
@@ -483,6 +507,7 @@ struct GroupIntakeView: View {
     private func addPerson() {
         let person = OracleProfile()
         drafts[person.id] = ProfileFormDraft(profile: person)
+        newProfileIDs.insert(person.id)
         selectedIDs.append(person.id)
     }
 
@@ -527,7 +552,8 @@ struct GroupIntakeView: View {
         }
         guard errors.isEmpty else { error = errors.joined(separator: "\n"); return }
         error = nil
-        if onConfirm(people, plan.methods.contains(.meihua) ? numbers : [], casting.profile, editedFields) {
+        if onConfirm(people, plan.methods.contains(.meihua) ? numbers : [], casting.profile, editedFields,
+                     keepNewProfiles, selectedNewProfileIDs) {
             cancelCastingLocation()
             submitted = true
         } else {
