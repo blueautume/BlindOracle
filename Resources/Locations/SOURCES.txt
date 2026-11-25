@@ -96,8 +96,10 @@ https://download.geonames.org/export/dump/readme.txt
 The 2026-11-25 snapshot joins cities500.zip with countryInfo.txt,
 admin1CodesASCII.txt, admin2Codes.txt and alternateNamesV2.zip by source keys.
 The catalog keeps source GeoNames IDs, WGS84 point coordinates and the
-per-place IANA timezone identifier. Administrative names are combined for
-display, and selected current local, Chinese and English names are indexed for search.
+per-place IANA timezone identifier. ADM1 and ADM2 codes are retained for
+browsing the actual administrative hierarchy, where available. Administrative
+names are combined for display, and selected current local, Chinese and
+English names are indexed for search.
 The four codes covered by the existing China district catalog (CN, HK, MO, TW)
 are excluded from this world city supplement. The two catalogs are separate.
 

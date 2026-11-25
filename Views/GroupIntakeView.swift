@@ -198,7 +198,7 @@ struct GroupIntakeView: View {
             }
         }
         .sheet(isPresented: $choosingCastingLocation) {
-            ChinaDistrictPicker(title: L10n.text("选择起卦地点", "Choose the casting location"),
+            PlacePicker(title: L10n.text("选择起卦地点", "Choose the casting location"),
                                 onSelect: { district in
                 cancelCastingLocation()
                 casting.select(district)

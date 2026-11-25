@@ -7,6 +7,14 @@ struct WorldCountry: Identifiable, Hashable, Sendable {
     var id: String { code }
 }
 
+struct WorldArea: Identifiable, Hashable, Sendable {
+    /// GeoNames country-qualified administrative code, e.g. US.NY or JP.40.1852083.
+    let id: String
+    let name: String
+    let countryCode: String
+    let level: Int
+}
+
 struct WorldCity: Identifiable, Hashable, Sendable {
     let id: Int64
     let name: String
@@ -48,6 +56,30 @@ actor WorldCityCatalog {
             """, [.text(countryCode.uppercased()), .integer(Self.boundedLimit(limit))], read: Self.city)
     }
 
+    func areas(countryCode: String, parent: WorldArea? = nil) throws -> [WorldArea] {
+        let code = countryCode.uppercased()
+        guard let parentID = try browseAreaID(parent, countryCode: code) else { return [] }
+        return try open().query("""
+            SELECT code, name, country_code, level FROM browse_area
+            WHERE country_code = ? AND parent_id = ?
+            ORDER BY level, name, code
+            """, [.text(code), .integer(parentID)]) { row in
+            WorldArea(id: row.text(0), name: row.text(1), countryCode: row.text(2), level: Int(row.integer(3)))
+        }
+    }
+
+    func directCities(countryCode: String, area: WorldArea? = nil, limit: Int = 150, offset: Int = 0) throws -> [WorldCity] {
+        let code = countryCode.uppercased()
+        guard let areaID = try browseAreaID(area, countryCode: code) else { return [] }
+        return try open().query("""
+            SELECT \(Self.cityColumns) FROM city AS c
+            \(Self.cityJoins)
+            WHERE c.country_code = ? AND c.browse_area_id = ?
+            ORDER BY c.population DESC, c.id LIMIT ? OFFSET ?
+            """, [.text(code), .integer(areaID), .integer(Self.boundedLimit(limit)), .integer(Int64(max(0, offset)))],
+            read: Self.city)
+    }
+
     func search(_ query: String, countryCode: String? = nil, limit: Int = 50) throws -> [WorldCity] {
         let parts = query.prefix(250).components(separatedBy: CharacterSet(charactersIn: ",，"))
         let cityKey = Self.searchKey(parts[0])
@@ -81,6 +113,13 @@ actor WorldCityCatalog {
         let opened = try WorldCityDatabase(url: databaseURL)
         database = opened
         return opened
+    }
+
+    private func browseAreaID(_ area: WorldArea?, countryCode: String) throws -> Int64? {
+        guard let area else { return 0 }
+        guard area.countryCode == countryCode else { return nil }
+        return try open().query("SELECT id FROM browse_area WHERE country_code = ? AND code = ?",
+                                [.text(countryCode), .text(area.id)]) { $0.integer(0) }.first
     }
 
     private static let cityColumns = """
@@ -152,7 +191,7 @@ private final class WorldCityDatabase {
         }
         handle = database
         let versions = try query("PRAGMA user_version") { $0.integer(0) }
-        guard versions == [1] else { throw Failure.unsupportedSchema }
+        guard versions == [2] else { throw Failure.unsupportedSchema }
     }
 
     deinit { sqlite3_close(handle) }

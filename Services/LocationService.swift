@@ -4,7 +4,7 @@ import Combine
 import MapKit
 
 struct LocalPlace: Identifiable, Equatable, Sendable {
-    var id: String { catalogID ?? name }
+    var id: String { catalogID ?? "\(name)|\(latitude)|\(longitude)|\(timeZone)" }
     let name: String
     let latitude: Double
     let longitude: Double
@@ -129,6 +129,7 @@ struct ChinaDistrictCatalog: Sendable {
     private let byID: [String: ChinaDistrict]
     private let byFullName: [String: ChinaDistrict]
     private let placeMatchIndex: PlaceMatchIndex
+    private let districtSearchIndex: ChinaDistrictSearchIndex
 
     func children(of district: ChinaDistrict) -> [ChinaDistrict] {
         childrenByParent[district.id] ?? []
@@ -148,6 +149,12 @@ struct ChinaDistrictCatalog: Sendable {
         return byID[id]
     }
 
+    /// Interactive search returns candidates for confirmation, including
+    /// duplicate names. It does not use or change the strict profile matcher.
+    func searchDistricts(_ query: String) async -> [ChinaDistrict] {
+        await districtSearchIndex.search(query)
+    }
+
     #if DEBUG
     var hasBuiltPlaceMatchingIndex: Bool { placeMatchIndex.hasBuiltIndex }
     var hasBuiltEnglishPlaceMatchingIndex: Bool { placeMatchIndex.hasBuiltEnglishIndex }
@@ -160,6 +167,7 @@ struct ChinaDistrictCatalog: Sendable {
         self.byFullName = Dictionary(byID.values.sorted { $0.id < $1.id }.map { ($0.fullName, $0) },
                                      uniquingKeysWith: { first, _ in first })
         self.placeMatchIndex = PlaceMatchIndex(districts: byID)
+        self.districtSearchIndex = ChinaDistrictSearchIndex(districts: byID)
     }
 
     /// Displaying a saved place or browsing the hierarchy does not need a
@@ -322,7 +330,7 @@ struct ChinaDistrictCatalog: Sendable {
     }
 }
 
-private enum ChinaPlaceNames {
+enum ChinaPlaceNames {
     private static let conventional: [String: String] = [
         "北京": "Beijing", "天津": "Tianjin", "上海": "Shanghai", "重庆": "Chongqing",
         "内蒙古自治区": "Inner Mongolia", "广西壮族自治区": "Guangxi", "西藏自治区": "Tibet",

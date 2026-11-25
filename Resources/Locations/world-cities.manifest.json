@@ -2,7 +2,7 @@
   "source": "GeoNames",
   "license": "https://creativecommons.org/licenses/by/4.0/",
   "snapshot_date": "2026-11-25",
-  "schema_version": 1,
+  "schema_version": 2,
   "excluded_region_codes": [
     "CN",
     "HK",
@@ -11,11 +11,13 @@
   ],
   "countries_and_regions": 242,
   "cities_and_localities": 220917,
+  "first_level_administrative_areas": 3736,
+  "second_level_administrative_areas": 33329,
   "timezone_identifiers": 390,
   "search_keys": 268726,
   "chinese_display_names": 31502,
-  "database_sha256": "c6bd870a0fef4015e4811fae1dd286ab3ac94b7c60a94c8e877b796964613ac1",
-  "database_bytes": 23900160,
+  "database_sha256": "9325ab3c571e5afa2c2fbdade3eee6c2b909273996d9d05ccde745e407e537bc",
+  "database_bytes": 30437376,
   "inputs": {
     "cities500.zip": {
       "url": "https://download.geonames.org/export/dump/cities500.zip",

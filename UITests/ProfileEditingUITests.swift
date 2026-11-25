@@ -237,7 +237,7 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertEqual(birthPlace.value as? String, "未填写")
     }
 
-    @MainActor func testWorldCitySearchSavesTheBirthplaceWithoutChangingCurrentLocation() {
+    @MainActor func testUnifiedSearchFindsOverseasCitiesAndDomesticDistricts() {
         let app = launchFreshApp()
         openNewProfile(in: app)
         let alias = app.textFields["profileAlias"]
@@ -245,8 +245,6 @@ final class ProfileEditingUITests: XCTestCase {
         let birth = app.buttons["profileBirthPlace"]
         let current = app.buttons["profileCurrentPlace"]
         reveal(birth, in: app); birth.tap()
-        let world = element("openWorldCityPicker", in: app)
-        XCTAssertTrue(world.waitForExistence(timeout: 10)); world.tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("Tokyo")
         let tokyo = app.buttons["worldCity-1850147"]
@@ -254,14 +252,22 @@ final class ProfileEditingUITests: XCTestCase {
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "Tokyo"), object: birth)
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
         XCTAssertEqual(current.value as? String, "未填写")
+        reveal(current, in: app); current.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("朝阳区")
+        let chaoyang = app.buttons["chinaDistrict-110105"]
+        XCTAssertTrue(chaoyang.waitForExistence(timeout: 10)); chaoyang.tap()
+        waitForValue("北京市朝阳区", of: current)
+        XCTAssertTrue((birth.value as? String)?.hasPrefix("Tokyo") == true)
         saveProfile(in: app)
         reopenProfile("Tokyo QA", in: app)
         reveal(birth, in: app)
         XCTAssertTrue((birth.value as? String)?.hasPrefix("Tokyo") == true)
-        XCTAssertEqual(current.value as? String, "未填写")
+        XCTAssertEqual(current.value as? String, "北京市朝阳区")
     }
 
     @MainActor private func tapDistrictPath(_ identifiers: [String], in app: XCUIApplication) {
+        let china = element("placeCountry-CN", in: app)
+        XCTAssertTrue(china.waitForExistence(timeout: 10)); china.tap()
         for identifier in identifiers {
             let item = element(identifier, in: app)
             let picker = element("chinaDistrictPicker", in: app)

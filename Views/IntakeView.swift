@@ -509,7 +509,7 @@ struct ProfileFieldsView: View {
         .sheet(item: $picker) { picker in
             switch picker {
             case .birthDistrict:
-                ChinaDistrictPicker(title: L10n.text("选择出生地", "Choose a birthplace"),
+                PlacePicker(title: L10n.text("选择出生地", "Choose a birthplace"),
                                     onSelect: { selectDistrict($0, purpose: .birth) },
                                     onSelectPlace: { selectPlace($0, purpose: .birth) })
             case .birthTimeZone:
@@ -517,7 +517,7 @@ struct ProfileFieldsView: View {
                     draft.changeBirthZone(to: $0)
                 }
             case .currentDistrict:
-                ChinaDistrictPicker(title: L10n.text("选择当前所在地", "Choose current location"),
+                PlacePicker(title: L10n.text("选择当前所在地", "Choose current location"),
                                     onSelect: { selectDistrict($0, purpose: .current) },
                                     onSelectPlace: { selectPlace($0, purpose: .current) })
             case .date, .time:

@@ -98,7 +98,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         }
         let birthplace = profile.buttons["profileBirthPlace"]
         reveal(birthplace, in: editor); birthplace.tap()
-        for identifier in ["chinaDistrict-110000", "chinaDistrict-110101"] {
+        for identifier in ["placeCountry-CN", "chinaDistrict-110000", "chinaDistrict-110101"] {
             let district = profile.buttons[identifier]
             XCTAssertTrue(district.waitForExistence(timeout: 10)); district.tap()
         }

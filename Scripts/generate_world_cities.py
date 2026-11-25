@@ -19,7 +19,7 @@ OUTPUT = ROOT / "Resources" / "Locations" / "world-cities.sqlite"
 SOURCE_URL = "https://download.geonames.org/export/dump/"
 SOURCES = ("cities500.zip", "countryInfo.txt", "admin1CodesASCII.txt", "admin2Codes.txt", "alternateNamesV2.zip")
 EXISTING_REGIONS = {"CN", "HK", "MO", "TW"}
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def search_key(value):
@@ -118,14 +118,17 @@ def database_rows(directory):
     aliases, chinese = alternate_names(directory, {row[0]: languages[row[8]] for row in raw})
     timezone_ids = {zone: index for index, zone in enumerate(sorted(zones), 1)}
     area_ids = {}
+    browse_areas = {}
     cities = []
     names = []
     for row in raw:
         geoname_id, name, ascii_name = row[:3]
         city_id = int(geoname_id)
         country, division1, division2 = row[8], row[10], row[11]
-        area1 = admin1.get(f"{country}.{division1}", ("", ""))
-        area2 = admin2.get(f"{country}.{division1}.{division2}", ("", ""))
+        code1 = f"{country}.{division1}"
+        code2 = f"{country}.{division1}.{division2}"
+        area1 = admin1.get(code1, ("", ""))
+        area2 = admin2.get(code2, ("", ""))
         labels = dict.fromkeys(label for label in (area2[0], area1[0]) if label and search_key(label) != search_key(name))
         qualifiers = {search_key(value) for value in (*area1, *area2, countries[country], country)}
         if country in {"US", "CA", "AU"} and division1.isalpha():
@@ -136,11 +139,19 @@ def database_rows(directory):
             qualifiers.add("uk")
         area = (", ".join(labels), "|" + "|".join(sorted(qualifiers - {""})) + "|")
         area_id = area_ids.setdefault(area, len(area_ids) + 1)
+        # A locality belongs to its deepest named administrative area. The
+        # source can omit a level, so only add areas supported by a real name
+        # and move directly to the next level otherwise.
+        browse_area_id = 0
+        for level, code, label in ((1, code1, area1[0]), (2, code2, area2[0])):
+            if label:
+                candidate = (len(browse_areas) + 1, code, label, country, browse_area_id, level)
+                browse_area_id = browse_areas.setdefault(code, candidate)[0]
         cities.append((city_id, name, chinese.get(geoname_id), area_id, country,
-                       float(row[4]), float(row[5]), timezone_ids[row[17]], int(row[14])))
+                       float(row[4]), float(row[5]), timezone_ids[row[17]], int(row[14]), browse_area_id))
         for key in sorted({search_key(value) for value in (name, ascii_name, *aliases.get(geoname_id, ()))} - {""}):
             names.append((key, city_id))
-    return countries, cities, names, timezone_ids, area_ids
+    return countries, cities, names, timezone_ids, area_ids, browse_areas
 
 
 def digest(path):
@@ -152,7 +163,7 @@ def digest(path):
 
 
 def build(directory, output, snapshot_date):
-    countries, cities, names, zones, areas = database_rows(directory)
+    countries, cities, names, zones, areas, browse_areas = database_rows(directory)
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.with_suffix(".temp")
     temp.unlink(missing_ok=True)
@@ -164,11 +175,15 @@ def build(directory, output, snapshot_date):
                 PRAGMA page_size = 4096;
                 CREATE TABLE country (code TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID;
                 CREATE TABLE area (id INTEGER PRIMARY KEY, name TEXT NOT NULL, qualifiers TEXT NOT NULL);
+                CREATE TABLE browse_area (
+                    id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                    country_code TEXT NOT NULL, parent_id INTEGER NOT NULL, level INTEGER NOT NULL
+                );
                 CREATE TABLE zone (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE city (
                     id INTEGER PRIMARY KEY, name TEXT NOT NULL, localized_name TEXT, area_id INTEGER NOT NULL,
                     country_code TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
-                    zone_id INTEGER NOT NULL, population INTEGER NOT NULL
+                    zone_id INTEGER NOT NULL, population INTEGER NOT NULL, browse_area_id INTEGER NOT NULL
                 );
                 CREATE TABLE city_name (
                     key TEXT NOT NULL, city_id INTEGER NOT NULL, PRIMARY KEY (key, city_id)
@@ -177,10 +192,13 @@ def build(directory, output, snapshot_date):
             with db:
                 db.executemany("INSERT INTO country VALUES (?, ?)", sorted(countries.items()))
                 db.executemany("INSERT INTO area VALUES (?, ?, ?)", ((index, *area) for area, index in areas.items()))
+                db.executemany("INSERT INTO browse_area VALUES (?, ?, ?, ?, ?, ?)", browse_areas.values())
                 db.executemany("INSERT INTO zone VALUES (?, ?)", ((index, zone) for zone, index in zones.items()))
-                db.executemany("INSERT INTO city VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", cities)
+                db.executemany("INSERT INTO city VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", cities)
                 db.executemany("INSERT INTO city_name VALUES (?, ?)", sorted(names))
                 db.execute("CREATE INDEX city_country_rank ON city(country_code, population DESC, id)")
+                db.execute("CREATE INDEX city_browse_rank ON city(browse_area_id, population DESC)")
+                db.execute("CREATE INDEX browse_area_children ON browse_area(country_code, parent_id)")
             db.execute("VACUUM")
             if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise ValueError("Generated SQLite catalog failed its integrity check")
@@ -194,6 +212,8 @@ def build(directory, output, snapshot_date):
             "excluded_region_codes": sorted(EXISTING_REGIONS),
             "countries_and_regions": len(countries),
             "cities_and_localities": len(cities),
+            "first_level_administrative_areas": sum(row[-1] == 1 for row in browse_areas.values()),
+            "second_level_administrative_areas": sum(row[-1] == 2 for row in browse_areas.values()),
             "timezone_identifiers": len(zones),
             "search_keys": len(names),
             "chinese_display_names": sum(bool(row[2]) for row in cities),

@@ -147,6 +147,8 @@ final class MultiPersonUITests: XCTestCase {
         let field = form.buttons["profileBirthPlace"]
         reveal(field, in: form, app: app)
         field.tap()
+        let country = app.buttons["placeCountry-CN"]
+        XCTAssertTrue(country.waitForExistence(timeout: 10)); country.tap()
         let picker = app.descendants(matching: .any).matching(identifier: "chinaDistrictPicker").firstMatch
         for id in path {
             XCTAssertTrue(picker.waitForExistence(timeout: 10))

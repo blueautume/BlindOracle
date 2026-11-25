@@ -358,6 +358,41 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertNil(casting.profile.birthLongitude)
     }
 
+    func testWorldBrowseFollowsStateAndCountyAndPagesCities() async throws {
+        let catalog = WorldCityCatalog.shared
+        let states = try await catalog.areas(countryCode: "US")
+        let massachusetts = try XCTUnwrap(states.first { $0.name == "Massachusetts" })
+        XCTAssertEqual(massachusetts.level, 1)
+
+        let counties = try await catalog.areas(countryCode: "US", parent: massachusetts)
+        let hampden = try XCTUnwrap(counties.first { $0.name == "Hampden County" })
+        XCTAssertEqual(hampden.level, 2)
+        let first = try await catalog.directCities(countryCode: "US", area: hampden, limit: 1)
+        let next = try await catalog.directCities(countryCode: "US", area: hampden, limit: 1, offset: 1)
+        XCTAssertEqual(first.first?.name, "Springfield")
+        XCTAssertEqual(first.first?.timeZoneID, "America/New_York")
+        XCTAssertEqual(next.count, 1)
+        XCTAssertNotEqual(next.first?.id, first.first?.id)
+
+        let prefectures = try await catalog.areas(countryCode: "JP")
+        let tokyo = try XCTUnwrap(prefectures.first { $0.id == "JP.40" })
+        let wards = try await catalog.areas(countryCode: "JP", parent: tokyo)
+        let shinjuku = try XCTUnwrap(wards.first { $0.id == "JP.40.1852083" })
+        let places = try await catalog.directCities(countryCode: "JP", area: shinjuku)
+        XCTAssertTrue(places.contains { $0.id == 11790353 && $0.timeZoneID == "Asia/Tokyo" })
+    }
+
+    func testSingleOfflineSearchFindsDomesticAndInternationalPlaces() async {
+        let domestic = await UnifiedPlaceSearch.search("朝阳区")
+        XCTAssertTrue(domestic.districts.contains { $0.id == "110105" })
+        XCTAssertTrue(domestic.districts.contains { $0.id == "220104" })
+        let qualified = await UnifiedPlaceSearch.search("Chaoyang, Beijing")
+        XCTAssertEqual(qualified.districts.first?.id, "110105")
+        let foreign = await UnifiedPlaceSearch.search("东京")
+        XCTAssertTrue(foreign.cities.contains { $0.id == 1850147 })
+        XCTAssertFalse(foreign.catalogUnavailable)
+    }
+
     @MainActor
     func testCancelledManagerCallbacksCannotAffectReplacementRequest() {
         let first = StubLocationManager()
