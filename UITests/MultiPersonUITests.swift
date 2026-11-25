@@ -43,7 +43,7 @@ final class MultiPersonUITests: XCTestCase {
 
     @MainActor func testChatDoesNotSavePeopleAndManualCorrectionPreservesBothIDsAcrossRelaunch() {
         let app = launchFreshApp()
-        send("姓名：张三，男，1995年1月2日出生；姓名：李四，女，1996年3月4日出生", in: app)
+        send("代称：张三，男，1995年1月2日出生；代称：李四，女，1996年3月4日出生", in: app)
         waitUntilReadyToSend(in: app)
         app.tabBars.buttons["数据"].tap()
         XCTAssertTrue(app.buttons["addProfile"].waitForExistence(timeout: 10))
@@ -120,10 +120,8 @@ final class MultiPersonUITests: XCTestCase {
         add.tap()
         let editor = app.scrollViews["profileEditorScroll"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        let surname = editor.textFields["profileSurname"]
-        let givenName = editor.textFields["profileGivenName"]
-        surname.tap(); surname.typeText(String(name.prefix(1)) + "\n")
-        givenName.tap(); givenName.typeText(String(name.dropFirst()) + "\n")
+        let alias = editor.textFields["profileAlias"]
+        alias.tap(); alias.typeText(name + "\n")
         chooseBirthClock("profileBirthDate", in: editor, app: app)
         if !birthDistrict.isEmpty {
             chooseBirthClock("profileBirthTime", in: editor, app: app)

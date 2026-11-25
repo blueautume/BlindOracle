@@ -34,18 +34,16 @@ final class MultiPersonReadingTests: XCTestCase {
             NativeCalendar.descriptor(method, summary: "多人输入测试", questions: [], output: "独立人员结果")
         }
         func calculate(_ input: OracleInput) async throws -> OracleResult {
-            let name = input.profile.resolvedName
+            let name = input.profile.normalizedAlias
             await calls.append(Call(method: method, profileID: input.profile.id, name: name))
-            return OracleResult(method: method, headline: "独立结果", rows: [.init("输入姓名", name)],
+            return OracleResult(method: method, headline: "独立结果", rows: [.init("输入代称", name)],
                                 evidence: [.init(id: "same-rule", statement: "EVIDENCE-\(name)-\(method.rawValue)")])
         }
     }
 
     private func person(_ name: String, birth: String = "1995-01-02T08:00:00+08:00") -> OracleProfile {
         var profile = OracleProfile()
-        profile.name = name
-        profile.familyName = String(name.prefix(1))
-        profile.givenName = String(name.dropFirst())
+        profile.alias = name
         profile.sex = "男"
         profile.birthDate = ISO8601DateFormatter().date(from: birth)!
         profile.birthTimeKnown = true
@@ -87,9 +85,11 @@ final class MultiPersonReadingTests: XCTestCase {
 
     func testLegacySinglePersonJSONNeedsNoNewGroupFields() throws {
         let profile = person("张三")
-        let oldProfile = try JSONDecoder().decode(OracleProfile.self, from: removing(["name", "birthDateText", "birthTimeText"], from: profile))
+        var oldProfileObject = try XCTUnwrap(JSONSerialization.jsonObject(with: removing(["alias", "birthDateText", "birthTimeText"], from: profile)) as? [String: Any])
+        oldProfileObject["displayName"] = "张三"
+        let oldProfile = try JSONDecoder().decode(OracleProfile.self, from: JSONSerialization.data(withJSONObject: oldProfileObject))
         XCTAssertEqual(oldProfile.id, profile.id)
-        XCTAssertEqual(oldProfile.resolvedName, "张三")
+        XCTAssertEqual(oldProfile.normalizedAlias, "张三")
         var request = input(people: [profile])
         request.profile = oldProfile
         let legacy = try JSONDecoder().decode(OracleInput.self, from: removing(["participants", "relationship"], from: request))
@@ -121,7 +121,7 @@ final class MultiPersonReadingTests: XCTestCase {
 
     @MainActor func testLegacySelfMigrationNeverPromotesFriendAfterEmptyFirstProfileIsRemoved() throws {
         var friend = OracleProfile()
-        friend.displayName = "张三"
+        friend.alias = "张三"
         var selfPlan = plan()
         selfPlan.subject = "本人"; selfPlan.participantIDs = nil
 
@@ -136,9 +136,13 @@ final class MultiPersonReadingTests: XCTestCase {
         XCTAssertTrue(restartedWithoutSelf.defaultParticipants(for: selfPlan).isEmpty)
 
         let knownFirstVault = try temporaryVault()
-        var originalSelf = person("李四")
-        originalSelf.name = nil
+        let originalSelf = person("李四")
         try knownFirstVault.save([originalSelf, friend], as: "profiles")
+        let location = knownFirstVault.directory.appendingPathComponent("profiles.json")
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: location)) as? [[String: Any]])
+        legacy[0].removeValue(forKey: "alias")
+        legacy[0]["displayName"] = "李四"
+        try JSONSerialization.data(withJSONObject: legacy).write(to: location, options: .atomic)
         let withSelf = OracleStore(vault: knownFirstVault, bootstrapCredential: false)
         XCTAssertEqual(withSelf.selfProfileID, originalSelf.id)
         XCTAssertEqual(withSelf.defaultParticipants(for: selfPlan).map(\.id), [originalSelf.id])
@@ -186,7 +190,7 @@ final class MultiPersonReadingTests: XCTestCase {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let originalInput = try encoder.encode(request)
         var cached = OracleResult(method: .bazi, status: .partial, headline: "沿用张三盘面", rows: [.init("原始值", "保留")])
-        cached.participantID = first.id; cached.participantName = first.resolvedName
+        cached.participantID = first.id; cached.participantName = first.normalizedAlias
         var duplicate = cached; duplicate.id = UUID()
         var unrelatedPerson = cached; unrelatedPerson.id = UUID(); unrelatedPerson.participantID = UUID()
         let unrelatedMethod = OracleResult(method: .qimen, headline: "无关缓存", rows: [])
@@ -200,8 +204,8 @@ final class MultiPersonReadingTests: XCTestCase {
             }
 
         let recorded = await calls.snapshot()
-        XCTAssertEqual(recorded, [Call(method: .bazi, profileID: second.id, name: second.resolvedName),
-                                  Call(method: .meihua, profileID: request.profile.id, name: request.profile.resolvedName)])
+        XCTAssertEqual(recorded, [Call(method: .bazi, profileID: second.id, name: second.normalizedAlias),
+                                  Call(method: .meihua, profileID: request.profile.id, name: request.profile.normalizedAlias)])
         XCTAssertEqual(results.count, 3)
         XCTAssertEqual(results.first?.id, cached.id)
         XCTAssertEqual(results.first?.rows, cached.rows)
@@ -297,12 +301,12 @@ final class MultiPersonReadingTests: XCTestCase {
         var updated = first
         updated.birthPlace = "上海"
         store.saveProfile(updated, creating: false)
-        XCTAssertEqual(store.profiles.filter { $0.resolvedName == "张三" }.map(\.id), [first.id])
+        XCTAssertEqual(store.profiles.filter { $0.normalizedAlias == "张三" }.map(\.id), [first.id])
         XCTAssertEqual(store.profiles.first { $0.id == second.id }, savedSecond)
         XCTAssertEqual(store.runs.first?.input.participants?.first?.birthPlace, "北京")
         let restarted = OracleStore(vault: vault, bootstrapCredential: false)
         XCTAssertEqual(restarted.profiles.first { $0.id == first.id }?.birthPlace, "上海")
-        XCTAssertEqual(restarted.profiles.first { $0.id == second.id }?.resolvedName, "李四")
+        XCTAssertEqual(restarted.profiles.first { $0.id == second.id }?.normalizedAlias, "李四")
         XCTAssertEqual(restarted.runs.first?.input.participants?.map(\.id), [first.id, second.id])
         XCTAssertEqual(restarted.runs.first?.input.participants?.first?.birthPlace, "北京")
     }
@@ -318,8 +322,8 @@ final class MultiPersonReadingTests: XCTestCase {
         var li = person("李四", birth: "1996-03-04T14:00:00+08:00")
         li.sex = "女"
         store.saveProfile(li, creating: true)
-        let first = try XCTUnwrap(store.profiles.first { $0.resolvedName == "张三" })
-        let second = try XCTUnwrap(store.profiles.first { $0.resolvedName == "李四" })
+        let first = try XCTUnwrap(store.profiles.first { $0.normalizedAlias == "张三" })
+        let second = try XCTUnwrap(store.profiles.first { $0.normalizedAlias == "李四" })
         XCTAssertNotEqual(first.id, second.id)
         XCTAssertNotEqual(first.birthDate, second.birthDate)
         store.send("更正张三的出生时间和出生地。")
@@ -338,12 +342,12 @@ final class MultiPersonReadingTests: XCTestCase {
         XCTAssertEqual(updated.birthTimeText, "08:30")
         XCTAssertEqual(updated.birthPlace, "广州")
         XCTAssertEqual(store.profiles.first { $0.id == second.id }, second)
-        XCTAssertEqual(store.profiles.filter { $0.resolvedName == "张三" }.count, 1)
+        XCTAssertEqual(store.profiles.filter { $0.normalizedAlias == "张三" }.count, 1)
         let restarted = OracleStore(vault: vault, bootstrapCredential: false)
         XCTAssertEqual(restarted.profiles.first { $0.id == first.id }?.birthTimeText, "08:30")
         XCTAssertEqual(restarted.profiles.first { $0.id == first.id }?.birthPlace, "广州")
         let restoredSecond = try XCTUnwrap(restarted.profiles.first { $0.id == second.id })
-        XCTAssertEqual(restoredSecond.resolvedName, second.resolvedName)
+        XCTAssertEqual(restoredSecond.normalizedAlias, second.normalizedAlias)
         XCTAssertEqual(restoredSecond.birthDate, second.birthDate)
         XCTAssertEqual(restoredSecond.birthDateText, second.birthDateText)
         XCTAssertEqual(restoredSecond.birthTimeText, second.birthTimeText)
@@ -358,11 +362,11 @@ final class MultiPersonReadingTests: XCTestCase {
         second.birthPlace = "上海"
         store.saveProfile(first, creating: true)
         store.saveProfile(second, creating: true)
-        let before = store.profiles.filter { $0.resolvedName == "张三" }
+        let before = store.profiles.filter { $0.normalizedAlias == "张三" }
         XCTAssertEqual(Set(before.map(\.id)), [first.id, second.id])
         store.send("张三出生地广州")
         try await waitUntilIdle(store)
-        let after = store.profiles.filter { $0.resolvedName == "张三" }
+        let after = store.profiles.filter { $0.normalizedAlias == "张三" }
         XCTAssertEqual(after, before)
 
         let previousSelf = person("李四")
@@ -392,7 +396,7 @@ final class MultiPersonReadingTests: XCTestCase {
         XCTAssertEqual(store.profiles.first { $0.id == selected.id }?.birthDate, selected.birthDate)
         XCTAssertEqual(store.profiles.first { $0.id == own.id }?.birthDate, own.birthDate)
 
-        let wronglyAssigned = ProfileUpdate(id: selected.id, name: selected.resolvedName, birthDate: "1991-02-03")
+        let wronglyAssigned = ProfileUpdate(id: selected.id, alias: selected.normalizedAlias, birthDate: "1991-02-03")
         XCTAssertTrue(ProfileDirectory.groundedUpdates([wronglyAssigned], in: selfStatement,
                                                        profiles: store.profiles, contextIDs: [own.id]).isEmpty)
         let unnamed = ProfileUpdate(birthDate: "1991-02-03")
@@ -440,7 +444,7 @@ final class MultiPersonReadingTests: XCTestCase {
         XCTAssertTrue(store.runs.isEmpty)
         XCTAssertNotNil(store.pendingPlan)
         var unnamed = second
-        unnamed.name = ""; unnamed.familyName = ""; unnamed.givenName = ""; unnamed.displayName = ""
+        unnamed.alias = nil
         store.confirmGroupIntake(profiles: [first, unnamed], numbers: [])
         try await waitUntilIdle(store)
         let run = try XCTUnwrap(store.runs.first)
@@ -471,9 +475,9 @@ final class MultiPersonReadingTests: XCTestCase {
     func testMultiplePeopleKeepIndependentResultsWithDisagreementsInTheBody() throws {
         let first = person("张三"), second = person("李四")
         var firstResult = OracleResult(method: .bazi, headline: "第一人的盘面", rows: [])
-        firstResult.participantID = first.id; firstResult.participantName = first.resolvedName
+        firstResult.participantID = first.id; firstResult.participantName = first.normalizedAlias
         var secondResult = OracleResult(method: .bazi, headline: "第二人的盘面", rows: [])
-        secondResult.participantID = second.id; secondResult.participantName = second.resolvedName
+        secondResult.participantID = second.id; secondResult.participantName = second.normalizedAlias
         var run = OracleRun(input: input(people: [first, second]), plan: plan(methods: [.bazi, .meihua], people: [first, second]),
                             results: [firstResult, secondResult, .init(method: .meihua, headline: "问事结果", rows: [])])
         run.synthesis = ReadingSynthesis(text: "张三的盘面倾向先沟通，李四的盘面倾向先核对分工；分歧在于推进条件尚未一致。")

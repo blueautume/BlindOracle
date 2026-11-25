@@ -150,8 +150,8 @@ final class LiveIntegrationTests: XCTestCase {
 
     @MainActor private func assertLiveConversationUnderstanding() async throws {
         let client = try liveClient()
-        var chen = OracleProfile(); chen.name = "陈平"
-        var li = OracleProfile(); li.name = "李岚"
+        var chen = OracleProfile(); chen.alias = "陈平"
+        var li = OracleProfile(); li.alias = "李岚"
         let marketQuestion = ChatMessage(role: .user, content: "我们一起办周末市集，应该怎么谈合作？")
         let marketAnswer = ChatMessage(role: .assistant, content: "先谈清预算和当天的分工。")
         let workQuestion = ChatMessage(role: .user, content: "陈平这周的工作怎么样？")
@@ -553,7 +553,7 @@ final class LiveIntegrationTests: XCTestCase {
         let client = try liveClient()
         let registry = PluginRegistry()
         var profile = OracleProfile()
-        profile.displayName = "合成测试档案"; profile.familyName = "王"; profile.givenName = "明"; profile.sex = "男"
+        profile.alias = "合成测试档案"; profile.sex = "男"
         profile.birthDate = ISO8601DateFormatter().date(from: "1992-08-15T04:00:00Z")
         profile.birthPlace = "上海"; profile.birthLatitude = 31.2304; profile.birthLongitude = 121.4737
         profile.currentTimeZoneID = "Asia/Shanghai"
@@ -575,7 +575,7 @@ final class LiveIntegrationTests: XCTestCase {
     func testNamedPeopleAreCollectedIncrementallyAndJointReadingRetainsBothResults() async throws {
         let client = try liveClient()
         let registry = PluginRegistry()
-        let firstText = "先留存两个人的资料：姓名：张三，男，1995年1月2日出生；姓名：李四，女，1996年3月4日出生。先保存资料，不要算卦。"
+        let firstText = "先留存两个人的资料：代称：张三，男，1995年1月2日出生；代称：李四，女，1996年3月4日出生。先保存资料，不要算卦。"
         // Match OracleStore: explicit local facts are saved before asking the
         // model to route the message; model extraction can supplement them.
         var people = ProfileDirectory.applying(ProfileDirectory.parseExplicitUpdates(in: firstText, profiles: []), to: []).profiles
@@ -584,18 +584,18 @@ final class LiveIntegrationTests: XCTestCase {
         XCTAssertTrue(first.methods.isEmpty)
         let firstUpdates = ProfileDirectory.groundedUpdates(first.profileUpdates ?? [], in: firstText, profiles: people)
         people = ProfileDirectory.applying(firstUpdates, to: people).profiles
-        XCTAssertEqual(Set(people.map(\.resolvedName)), ["张三", "李四"])
+        XCTAssertEqual(Set(people.map(\.normalizedAlias)), ["张三", "李四"])
         let secondText = "补充张三的出生时间08:30，出生时区Asia/Shanghai；李四的出生时间不确定，出生时区Asia/Shanghai。只补充资料。"
         let history = [AIConversationTurn(role: "user", content: firstText), AIConversationTurn(role: "assistant", content: first.note)]
         people = ProfileDirectory.applying(ProfileDirectory.parseExplicitUpdates(in: secondText, profiles: people), to: people).profiles
-        XCTAssertEqual(people.first { $0.resolvedName == "张三" }?.birthTimeText, "08:30")
+        XCTAssertEqual(people.first { $0.normalizedAlias == "张三" }?.birthTimeText, "08:30")
         let second = try await client.plan(question: secondText, profile: OracleProfile(), plugins: registry.descriptors, history: history, profiles: people)
         XCTAssertEqual(second.action, "collect")
         let secondUpdates = ProfileDirectory.groundedUpdates(second.profileUpdates ?? [], in: secondText, profiles: people)
         people = ProfileDirectory.applying(secondUpdates, to: people).profiles
-        XCTAssertEqual(people.first { $0.resolvedName == "张三" }?.birthTimeText, "08:30")
-        XCTAssertEqual(people.first { $0.resolvedName == "李四" }?.birthDateText, "1996-03-04")
-        XCTAssertEqual(people.first { $0.resolvedName == "李四" }?.birthTimeKnown, false)
+        XCTAssertEqual(people.first { $0.normalizedAlias == "张三" }?.birthTimeText, "08:30")
+        XCTAssertEqual(people.first { $0.normalizedAlias == "李四" }?.birthDateText, "1996-03-04")
+        XCTAssertEqual(people.first { $0.normalizedAlias == "李四" }?.birthTimeKnown, false)
         let question = "请只用八字，联合看看张三和李四的友情相处与沟通建议，分别保留两个人的资料。"
         let plan = try await client.plan(question: question, profile: OracleProfile(), plugins: registry.descriptors, history: history, profiles: people)
         XCTAssertEqual(plan.subject, "多人")

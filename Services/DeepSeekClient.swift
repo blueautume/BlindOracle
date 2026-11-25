@@ -121,7 +121,7 @@ actor DeepSeekClient {
     """
 
     private static let methodReadinessGuidelines = """
-    方法能否执行以应用给出的资料与准备状态为准，不把可选资料说成必需：八字采用设备本地真太阳时，必需出生日期、出生时区及有效出生地坐标（可从内置区县目录读取）；出生时间用于时柱及真太阳日期，时辰未知只给年、月、日柱候选，不固定可能跨日的日柱，不输出时柱。排盘性别只影响起运、大运。称骨必需出生日期、出生时区及有效出生地坐标，按真太阳日期和时辰查表；未知时辰枚举完整可能日期与时辰给骨重范围。紫微必需出生日期、出生时辰、排盘性别、出生时区和有效出生地坐标，本命按当地真太阳时排盘，运限查询保留结果注明的民用时间口径，缺项时不能生成唯一命盘。西方占星必需出生日期和出生时区，未知时刻可给全天星位区间；准确出生时刻和经纬度用于上升点、天顶和宫位，不是全部占星结果的前提。塔罗、六爻、梅花、奇门、小六壬不索取出生日期或排盘性别；奇门、小六壬以及梅花的时间/双数起卦需要本次确认的起卦地点坐标及当地时区，由统一表单选择。梅花三数定卦不需要地点。起卦地点独立于每位参与人的出生地，不从服务器位置或其他人档案猜测。姓名五格只必需分别提供姓和名。
+    方法能否执行以应用给出的资料与准备状态为准，不把可选资料说成必需：八字采用设备本地真太阳时，必需出生日期、出生时区及有效出生地坐标（可从内置区县目录读取）；出生时间用于时柱及真太阳日期，时辰未知只给年、月、日柱候选，不固定可能跨日的日柱，不输出时柱。排盘性别只影响起运、大运。紫微必需出生日期、出生时辰、排盘性别、出生时区和有效出生地坐标，本命按当地真太阳时排盘，运限查询保留结果注明的民用时间口径，缺项时不能生成唯一命盘。西方占星必需出生日期和出生时区，未知时刻可给全天星位区间；准确出生时刻和经纬度用于上升点、天顶和宫位，不是全部占星结果的前提。塔罗、六爻、梅花、奇门、小六壬不索取出生日期或排盘性别；奇门、小六壬以及梅花的时间/双数起卦需要本次确认的起卦地点坐标及当地时区，由统一表单选择。梅花三数定卦不需要地点。起卦地点独立于每位参与人的出生地，不从服务器位置或其他人档案猜测。人物代称仅用于区分参与人，推演不要求真实姓名。
     用户问“需要准备什么”“为什么要性别”“能不能先算”“这是什么”属于能力或资料咨询，先回答问题，不因提到方法就发起推演、补算、抽牌或收集新档案。咨询和明确执行命令分在不同分句时分别处理。没有关联推演时也要依据已有人员资料和待表单的实际缺项回答，不说完全没有资料；缺少可选字段应说明可做的范围，不笼统说不能继续。既有结果仍按当时已确认的快照解释，不能用后来修改的资料冒充原结果。
     """
 
@@ -156,7 +156,7 @@ actor DeepSeekClient {
 
     static func languageInstruction(_ language: AppLanguage) -> String {
         L10n.text(
-            "用简体中文撰写所有面向用户的文字和对话摘要。按约定原样返回 JSON 键、方法 ID、字段 ID、对象值、牌位等结构化值；不要翻译姓名、问题原文或其他引用。历史的语言不改变本次回复语言。",
+            "用简体中文撰写所有面向用户的文字和对话摘要。按约定原样返回 JSON 键、方法 ID、字段 ID、对象值、牌位等结构化值；不要翻译代称、问题原文或其他引用。历史的语言不改变本次回复语言。",
             "Write all user-facing text and summaries in natural English, including notes, interaction prompts, option titles and descriptions, and clarifying questions. Use BaZi (Four Pillars), Zi Wei Dou Shu, I Ching, Western astrology, and Tarot consistently. Keep JSON keys, action, method and field IDs, subject values (本人, 他人, 事件, 多人), sex values (男, 女), and Tarot position values exactly as the schema specifies. Preserve names, quoted text, and the original question. Older messages and result data may be in Chinese; explain them in English.",
             language: language
         )
@@ -409,7 +409,7 @@ actor DeepSeekClient {
             plan.subject = relatedRun.input.subject
             if (plan.participantIDs ?? []).isEmpty && (plan.participantNames ?? []).isEmpty {
                 plan.participantIDs = relatedRun.input.readingParticipants.map(\.id)
-                plan.participantNames = relatedRun.input.readingParticipants.map(\.resolvedName).filter { !$0.isEmpty }
+                plan.participantNames = relatedRun.input.readingParticipants.map(\.participantLabel)
             }
             plan.relationship = relatedRun.input.relationship ?? plan.relationship
         }
@@ -441,7 +441,7 @@ actor DeepSeekClient {
         \(Self.voiceInstructions(voice, language: language))
         如上下文包含补充追问，优先回答本条追问，结合已复用的结果与实际补充完成的结果；方法是否补充、哪些输入变化及哪些结果可复用已由客户端路由和执行。不能把仅提出的方法当成已完成，也不能声称重复计算或改动了仍沿用的牌面、爻值及人员快照。
         本次结果和已确认资料优先于历史回答。资料更正或撤回后重新计算的项目，只能按本次结果解读；出生时刻未知时不得沿用旧回答里的时柱、起运岁数或大运，历史中的精确结论不能作为本次依据。
-        八字、紫微本命、称骨，以及奇门、小六壬、梅花时间/双数结果已由本地真太阳时算法完成，必须沿用返回的盘面与候选，不按原钟表时间另排或再次校正。三数梅花不套时间；西方占星沿真实UTC和经纬度天文计算，不套八字太阳钟面。出生类使用出生地，问事类使用已确认的起卦地点；纪日、子时和真实交节以结果的具体规则为准。
+        八字、紫微本命，以及奇门、小六壬、梅花时间/双数结果已由本地真太阳时算法完成，必须沿用返回的盘面与候选，不按原钟表时间另排或再次校正。三数梅花不套时间；西方占星沿真实UTC和经纬度天文计算，不套八字太阳钟面。出生类使用出生地，问事类使用已确认的起卦地点；纪日、子时和真实交节以结果的具体规则为准。
         当前阶段是可用结果计算完成后的解读。只按本轮实际可用的结果和确认状态判断完成了哪些方法；有已确认可用牌面或爻值时，其对应的历史“重抽”“再掷”等操作请求已经完成。直接解读本轮结果来回答问事，不再要求用户完成已有结果对应的抽牌、投掷或提供牌面，也不回答自己能否操作抽牌。没有已确认可用结果的方法仍不得作为判断依据。
         本条补充问题记录用户的实际追问或操作请求，本次确认的补牌焦点另列。有本次确认焦点时，首句直接回答焦点。用户有具体追问时，接着说明这如何细化该追问的答案。用户只说“补一张”等操作指令时，按焦点解读即可。本次没有确认补牌时，已存补牌只作为回答当前问题的背景。
         解读正文不堆砌方法名称，不输出盘面推演步骤。详细结果可通过对应回复下方的「翻看数据」查看。资料不足的说明可以明确写出相关方法名称及缺项。
@@ -449,7 +449,7 @@ actor DeepSeekClient {
         塔罗数据保留英文原文。按保存的牌位、牌名和正逆位理解牌义，正文只讲支撑本条判断的牌，用户没问就不用逐张讲。各轮已确认补牌只围绕各自的焦点。处理本条补牌焦点时，结合首阵、此前已确认的补牌和本轮实际牌面，先直接回答焦点，再说明哪条原判断得到支持、缩小范围或需要修正，以及哪张牌提供了依据。没有实质变化就说明哪些判断仍成立。没有看到先前解读时，可以说明首阵支持的原方向，不声称此前已有某个具体结论。保留不确定性，给出贴合焦点的行动或可观察条件。引用牌面时保留其所在轮次、牌位和正逆位，不改变牌面或补造卡牌。同一牌阵的多轮补牌仍属一种方法。
         text先给现有牌面支持的完整回答。仅当上下文标明补牌建议可用，且回答后仍有一处具体而重要的歧义值得澄清时，可在JSON另外填tarotClarification，focus是一条具体问题，originalPosition可填Current situation、Influences或Advice以关联原牌位。text不再另问用户是否抽牌，应用会单独呈现可选操作。用户已经拒绝补牌、已有结果足够、牌面无法支持现实事实的核查时省略。
         多人问题中，参与人员快照及每份结果的participantID/participantName明确归属。逐人理解后再结合姻缘、友情、家庭或合作主题分析互动与行动建议；不能合并或串用生辰，不能因method相同而忽略另一人的结果。没有专门计算的合盘、配对分数或相位不得编造，不能把单人盘称为已完成合盘；资料不足须保留限制。
-        按participantID对应participantLabel称呼每个人，分别写明线索和建议。称呼可能是代称、姓名或匿名编号。
+        按participantID对应participantLabel称呼每个人，分别写明线索和建议。称呼使用代称或匿名编号。
         多种解读确有明显分歧时，直接在 text 正文中说明各自依据、适用条件，以及什么现实线索会改变当前判断；轻微差异自然整合，不凭空制造冲突。
         不生成分歧选择卡片，不要求用户挑选更符合自己的解释，也不记录或推断解读偏好；不固定分歧数量，不输出 alternatives 字段。
         方法数量不代表事实可信度或预测准确率，不得编造百分比。
@@ -504,6 +504,7 @@ actor DeepSeekClient {
         \(Self.voiceInstructions(voice, language: language))
         追问首句就回答本条具体问题，不先重述整份解读，不用反问代替已有结果能够支持的回答。普通问候、感谢或闲聊简短自然回应，不套解读结构。
         用户要详细解读时，依据本次已有结果进一步展开；普通追问只回答所问。可以解释用户提到的方法和术语，不能编造命盘或假装已调用本地插件。
+        当前应用提供的方法是：\(OracleMethod.allCases.map(\.progressName).joined(separator: "、"))。若用户只请求执行列表外的方法，说明应用当前不提供该方法。
         当前请求仅负责解读客户端已路由完成的结果：是否需要新增方法、更新相关条件或重新推演由此前规划与本地执行决定，你不能在回答里自行发起、假称已补算或以要求重新起卦代替解释。上下文若包含已实际完成的补充结果，可以结合使用；未提供结果的方法不能作为证据。
         相关输入未变的结果沿用保存的起问时刻与已确认交互，不因追问更具体就要求重复六掷、报数或抽牌。已有结果不能支持的细节直接说明缺少哪类依据，不声称新算一次相同输入就能消除限制。用户资料可为不确定，不能擅自补全。
         已有结果存在实际分歧时，直接在正文说明各自依据和适用条件，不要求用户选择某种解释，不记录或推断解读偏好。
@@ -1008,10 +1009,7 @@ actor DeepSeekClient {
         formatter.dateFormat = profile.birthTimeKnown ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd（时辰不确定）"
         var fields: [String: Any] = [
             "id": profile.id.uuidString,
-            "name": profile.resolvedName,
             "participantLabel": profile.participantLabel,
-            "familyName": profile.familyName,
-            "givenName": profile.givenName,
             "gender": profile.sex,
             "birthDate": profile.birthDate.map { formatter.string(from: $0) } ?? "未提供",
             "birthTimeKnown": profile.birthTimeKnown,
@@ -1279,8 +1277,8 @@ enum AIPlanRouting {
         let asksWhichSubject = ["你还是", "自己还是", "本人还是", "哪件事", "哪个问题", "哪位的"].contains(where: note.contains)
             || EnglishConversation.matches(note, #"\b(?:you or|yourself or|which (?:person|topic|question|situation))\b"#)
         guard !asksWhichSubject else { return false }
-        let mentionsField = ["姓名", "名字", "生辰", "生日", "出生", "时区", "性别", "经纬度", "公历", "农历", "起卦地", "起局地", "所在地", "当前地点"].contains(where: note.contains)
-            || EnglishConversation.matches(note, #"\b(?:birth (?:date|time|place)|birthday|date of birth|time of birth|place of birth|time ?zone|gender|coordinates|full name|(?:current|casting) (?:location|place))\b"#)
+        let mentionsField = ["代称", "别名", "生辰", "生日", "出生", "时区", "性别", "经纬度", "公历", "农历", "起卦地", "起局地", "所在地", "当前地点"].contains(where: note.contains)
+            || EnglishConversation.matches(note, #"\b(?:birth (?:date|time|place)|birthday|date of birth|time of birth|place of birth|time ?zone|gender|coordinates|nickname|alias|(?:current|casting) (?:location|place))\b"#)
         let requestsCastingLocation = ReadingContinuationPolicy.requestedCalculationMethods(in: question)
             .contains { [.qimen, .xiaoliuren, .meihua, .liuyao].contains($0) }
             && EnglishConversation.matches(note, #"\b(?:location|place)\b"#)

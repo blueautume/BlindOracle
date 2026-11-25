@@ -30,7 +30,7 @@ struct ProfileFormDraft: Identifiable {
             editable.birthTimeKnown = false
             editable.unknownFields.insert(.birthTime)
         }
-        if profile.resolvedName.isEmpty, profile.birthDate == nil, !editable.birthTimeKnown,
+        if profile.normalizedAlias.isEmpty, profile.birthDate == nil, !editable.birthTimeKnown,
            profile.birthPlace.isEmpty, profile.birthLatitude == nil, profile.birthLongitude == nil {
             editable.birthTimeZoneID = OracleProfile.defaultChinaTimeZoneID
             editable.unknownFields.insert(.birthTimeZone)
@@ -51,37 +51,11 @@ struct ProfileFormDraft: Identifiable {
         TimeZone(identifier: profile.birthTimeZoneID) ?? TimeZone(identifier: lastValidBirthZoneID) ?? .gmt
     }
 
-    var legacyUnsplitName: String? {
-        guard profile.familyName.isEmpty, profile.givenName.isEmpty, !profile.resolvedName.isEmpty else { return nil }
-        return profile.resolvedName
-    }
-
-    mutating func setNamePart(_ field: OracleField, to value: String) {
-        editedFields.insert(field)
-        if field == .surname { profile.familyName = value }
-        else { profile.givenName = value }
-        clearStoredName()
-        let present = !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        setAvailability(field, present: present, cleared: !present)
-        if !profile.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            setAvailability(.name, present: true)
-        }
-    }
-
-    mutating func clearLegacyName() {
-        editedFields.formUnion([.surname, .givenName])
-        clearStoredName()
-    }
-
-    private mutating func clearStoredName() {
-        profile.name = nil
-        profile.displayName = ""
-        setAvailability(.name, present: false, cleared: true)
-    }
-
     mutating func setAlias(_ value: String) {
-        editedFields.insert(.name)
+        editedFields.insert(.alias)
         profile.alias = value
+        let present = !profile.normalizedAlias.isEmpty
+        setAvailability(.alias, present: present, cleared: !present)
     }
 
     mutating func setGender(_ value: String) {
@@ -255,7 +229,7 @@ struct ProfileFormDraft: Identifiable {
     }
 
     private func normalizeClock(in profile: inout OracleProfile) {
-        // A name-only edit must not round seconds or reconstruct an ambiguous
+        // An alias edit must not round seconds or reconstruct an ambiguous
         // DST instant. Normalize the birth clock only after an explicit edit.
         if birthDateChoiceChanged || birthTimeChoiceChanged || birthClockEdited || birthZoneEdited {
           if birthDateKnown {
@@ -289,17 +263,8 @@ struct ProfileFormDraft: Identifiable {
 
     func validatedProfile() throws -> OracleProfile {
         var profile = self.profile
-        profile.familyName = profile.familyName.trimmingCharacters(in: .whitespacesAndNewlines)
-        profile.givenName = profile.givenName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let alias = profile.alias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let alias = profile.normalizedAlias
         profile.alias = alias.isEmpty ? nil : alias
-        let name = profile.resolvedName
-        profile.name = name.isEmpty ? nil : name
-        profile.displayName = name
-        for (field, value) in [(OracleField.surname, profile.familyName), (.givenName, profile.givenName)] {
-            if value.isEmpty { profile.unknownFields.insert(field) }
-            else { profile.unknownFields.remove(field) }
-        }
         if (birthDateChoiceChanged || birthTimeChoiceChanged || birthClockEdited || birthZoneEdited),
            birthDateKnown, TimeZone(identifier: profile.birthTimeZoneID) == nil {
             throw ProfileFormError(message: L10n.text("出生资料暂无法保存，请重新选择出生地。", "Couldn’t save the birth details. Choose the birthplace again."))
@@ -464,7 +429,7 @@ struct ProfileFieldsView: View {
     @State private var baziPreviewHasPillars = false
     @State private var copiedBaziInput: BaziPreviewInput?
 
-    /// Only birth inputs belong to a birth chart. Name, sex and current-location
+    /// Only birth inputs belong to a birth chart. The alias, sex and current-location
     /// edits must not invalidate the displayed Four Pillars.
     private struct BaziPreviewInput: Equatable {
         let profileID: UUID
@@ -517,19 +482,10 @@ struct ProfileFieldsView: View {
 
     static func correctionAnchor(profileID: UUID, field: OracleField) -> String {
         let section = switch field {
-        case .name, .surname, .givenName: OracleField.name
         case .birthPlace, .birthCoordinates: OracleField.birthPlace
         default: field
         }
         return "profile-field-\(profileID.uuidString)-\(section.rawValue)"
-    }
-
-    private var surname: Binding<String> {
-        Binding(get: { draft.profile.familyName }, set: { draft.setNamePart(.surname, to: $0) })
-    }
-
-    private var givenName: Binding<String> {
-        Binding(get: { draft.profile.givenName }, set: { draft.setNamePart(.givenName, to: $0) })
     }
 
     private var alias: Binding<String> {
@@ -539,24 +495,9 @@ struct ProfileFieldsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             PaperCard {
-                VStack(alignment: .leading, spacing: 0) {
-                    SectionEyebrow(text: L10n.text("姓名与代称", "Name and nickname")).padding(.bottom, 8)
-                    textRow(L10n.text("姓", "Family name"), text: surname, contentType: .familyName, id: "profileSurname")
-                    Divider()
-                    textRow(L10n.text("名", "Given name"), text: givenName, contentType: .givenName, id: "profileGivenName")
-                    if let legacyName = draft.legacyUnsplitName {
-                        Divider()
-                        HStack {
-                            LabeledContent(L10n.text("旧档案姓名", "Previous profile name"), value: legacyName)
-                                .accessibilityIdentifier("legacyProfileName")
-                            clearButton(L10n.text("旧档案姓名", "Previous profile name"), id: "clearLegacyProfileName") { draft.clearLegacyName() }
-                        }.frame(minHeight: 44)
-                    }
-                    Divider()
-                    textRow(L10n.text("代称", "Nickname"), text: alias, contentType: .nickname, id: "profileAlias",
-                            placeholder: draft.profile.anonymousCode)
-                }
-            }.id(Self.correctionAnchor(profileID: draft.id, field: .name))
+                textRow(L10n.text("代称", "Nickname"), text: alias, contentType: .nickname, id: "profileAlias",
+                        placeholder: draft.profile.anonymousCode)
+            }.id(Self.correctionAnchor(profileID: draft.id, field: .alias))
             PaperCard(bottomPadding: 8) {
                 VStack(alignment: .leading, spacing: 0) {
                     SectionEyebrow(text: L10n.text("出生与所在地", "Birth and location")).padding(.bottom, 8)

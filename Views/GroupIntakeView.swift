@@ -379,8 +379,8 @@ struct GroupIntakeView: View {
                 ForEach(availableSavedPeople) { stored in
                     let profile = drafts[stored.id]?.profile ?? stored
                     let selected = selectedIDs.contains(stored.id)
-                    let sameName = availableSavedPeople.contains { $0.id != stored.id && $0.participantLabel == stored.participantLabel }
-                    let summary = sameName ? savedProfileSummary(stored, showCode: true) : nil
+                    let sameLabel = availableSavedPeople.contains { $0.id != stored.id && $0.participantLabel == stored.participantLabel }
+                    let summary = sameLabel ? savedProfileSummary(stored, showCode: true) : nil
                     Button { toggle(stored) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")

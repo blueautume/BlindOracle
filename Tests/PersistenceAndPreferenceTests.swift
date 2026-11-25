@@ -37,7 +37,7 @@ final class PersistenceAndPreferenceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let vault = LocalVault(directory: directory)
-        var person = OracleProfile(); person.name = "保留人员"
+        var person = OracleProfile(); person.alias = "保留人员"
         let run = OracleRun(input: OracleInput(question: "保留推演", profile: person),
                             plan: OraclePlan(intent: "测试", subject: "本人", methods: [.xiaoliuren], requiredFields: [], note: "", question: "保留推演"),
                             synthesis: ReadingSynthesis(text: "保留正文。"))
@@ -69,12 +69,12 @@ final class PersistenceAndPreferenceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let vault = LocalVault(directory: directory)
-        var profile = OracleProfile(); profile.displayName = "独立留存资料"
+        var profile = OracleProfile(); profile.alias = "独立留存资料"
         try vault.save(profile, as: "profiles")
         let messages = (0..<60).map { ChatMessage(role: $0.isMultiple(of: 2) ? .user : .assistant, content: String(repeating: "旧问题需要保留", count: 250)) }
         let summary = LocalContextPolicy.compact(messages: messages, previous: ConversationSummary())
         try vault.save(summary, as: "context")
-        XCTAssertEqual(vault.load(OracleProfile.self, from: "profiles", fallback: OracleProfile()).displayName, profile.displayName)
+        XCTAssertEqual(vault.load(OracleProfile.self, from: "profiles", fallback: OracleProfile()).alias, profile.alias)
         XCTAssertEqual(messages.count, 60)
         XCTAssertEqual(summary.coveredMessageIDs.count, 44)
         XCTAssertFalse(summary.text.isEmpty)

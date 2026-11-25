@@ -63,7 +63,7 @@ final class ReadingDeletionTests: XCTestCase {
         let vault = try temporaryVault()
         let removed = reading("删除盘面，保留对话")
         let retained = reading("另一份盘面")
-        var person = OracleProfile(); person.name = "张三"; person.birthDateText = "1995-01-02"
+        var person = OracleProfile(); person.alias = "张三"; person.birthDateText = "1995-01-02"
         var pending = plan("尚未确认的新问题")
         pending.preparationStage = .confirming
         pending.reviewedParticipants = []

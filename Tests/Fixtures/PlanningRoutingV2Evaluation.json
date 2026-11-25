@@ -146,44 +146,6 @@
       }
     },
     {
-      "id": "explicit-chenggu-zh",
-      "category": "explicit",
-      "language": "zh-Hans",
-      "question": "只用称骨看我出生资料对应的骨重和传统歌诀，不要混用其他方法。",
-      "context": "self-full",
-      "expected": {
-        "action": "intake",
-        "subject": "本人",
-        "methods": [
-          "chenggu"
-        ],
-        "methods_match": "exact",
-        "profile_updates": "none",
-        "mandatory_methods": [
-          "chenggu"
-        ]
-      }
-    },
-    {
-      "id": "explicit-xingming-en",
-      "category": "explicit",
-      "language": "en",
-      "question": "Use only Chinese Name Numerology to calculate the five-grid stroke pattern of my name 陈平.",
-      "context": "self-full",
-      "expected": {
-        "action": "intake",
-        "subject": "本人",
-        "methods": [
-          "xingming"
-        ],
-        "methods_match": "exact",
-        "profile_updates": "none",
-        "mandatory_methods": [
-          "xingming"
-        ]
-      }
-    },
-    {
       "id": "explicit-astrology-zh",
       "category": "explicit",
       "language": "zh-Hans",
@@ -340,38 +302,6 @@
           "本人"
         ],
         "subject_reason": "One trip event; Xiao Liu Ren runs once and uses no participant birth facts."
-      }
-    },
-    {
-      "id": "implicit-chenggu-zh",
-      "category": "capability",
-      "language": "zh-Hans",
-      "question": "请把我出生年、月、日、时对应的传统骨重相加，给出总重量和对应歌诀。",
-      "context": "self-full",
-      "expected": {
-        "action": "intake",
-        "subject": "本人",
-        "methods": [
-          "chenggu"
-        ],
-        "methods_match": "contains",
-        "profile_updates": "none"
-      }
-    },
-    {
-      "id": "implicit-xingming-en",
-      "category": "capability",
-      "language": "en",
-      "question": "Please calculate the Heaven, Personality, Earth, Outer and Total grids from the stroke counts of my Chinese name 陈平.",
-      "context": "self-full",
-      "expected": {
-        "action": "intake",
-        "subject": "本人",
-        "methods": [
-          "xingming"
-        ],
-        "methods_match": "contains",
-        "profile_updates": "none"
       }
     },
     {

@@ -81,8 +81,8 @@ final class ProfileEditingUITests: XCTestCase {
         let alias = app.textFields["profileAlias"]
         let code = try XCTUnwrap(alias.placeholderValue)
         XCTAssertNotNil(code.range(of: #"^[0-9]{4}$"#, options: .regularExpression))
-        XCTAssertTrue(app.textFields["profileSurname"].exists)
-        XCTAssertTrue(app.textFields["profileGivenName"].exists)
+        XCTAssertFalse(app.textFields["profileSurname"].exists)
+        XCTAssertFalse(app.textFields["profileGivenName"].exists)
         XCTAssertFalse(app.textFields["profileName"].exists)
         XCTAssertEqual(app.buttons["profileBirthDate"].value as? String, "未填写")
         XCTAssertEqual(app.buttons["profileBirthTime"].value as? String, "未填写")
@@ -101,13 +101,11 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertTrue(profileRow(code, in: app).waitForExistence(timeout: 10))
     }
 
-    @MainActor func testSavedBirthClockSurvivesNameEditAndCanBeCleared() throws {
+    @MainActor func testSavedBirthClockSurvivesAliasEditAndCanBeCleared() throws {
         let app = launchFreshApp()
         openNewProfile(in: app)
-        let surname = app.textFields["profileSurname"]
-        surname.tap(); surname.typeText("陈\n")
-        let givenName = app.textFields["profileGivenName"]
-        givenName.tap(); givenName.typeText("平\n")
+        let alias = app.textFields["profileAlias"]
+        alias.tap(); alias.typeText("陈平\n")
         let date = app.buttons["profileBirthDate"]
         let time = app.buttons["profileBirthTime"]
         for field in [date, time] {
@@ -130,12 +128,11 @@ final class ProfileEditingUITests: XCTestCase {
             XCTAssertTrue(app.buttons["confirmBirthClock"].waitForExistence(timeout: 10))
             app.buttons["取消"].tap()
         }
-        givenName.tap(); givenName.typeText("安\n")
-        let renamed = try XCTUnwrap(givenName.value as? String)
-        XCTAssertTrue(renamed.contains("平"))
-        XCTAssertTrue(renamed.contains("安"))
+        app.buttons["clear-profileAlias"].tap()
+        alias.tap(); alias.typeText("老陈\n")
+        XCTAssertEqual(alias.value as? String, "老陈")
         saveProfile(in: app)
-        reopenProfile("陈" + renamed, in: app)
+        reopenProfile("老陈", in: app)
         XCTAssertEqual(date.value as? String, savedDate)
         XCTAssertEqual(time.value as? String, savedTime)
         for id in ["clearProfileBirthDate", "clearProfileBirthTime"] {

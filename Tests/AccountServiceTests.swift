@@ -807,7 +807,7 @@ final class AccountServiceTests: XCTestCase {
         }
         let local = try temporaryLocalVault()
         let oracle = OracleStore(vault: local, bootstrapCredential: false)
-        var person = OracleProfile(); person.displayName = "合成隐私资料"
+        var person = OracleProfile(); person.alias = "合成隐私资料"
         oracle.saveProfile(person)
         oracle.messages = [ChatMessage(role: .user, content: "合成的私人问题")]
         oracle.summary = ConversationSummary(text: "合成摘要")

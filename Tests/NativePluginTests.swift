@@ -4,9 +4,6 @@ import XCTest
 final class NativePluginTests: XCTestCase {
     private func input(casting: String = "2026-06-05T16:52:00+08:00") -> OracleInput {
         var profile = OracleProfile()
-        profile.displayName = "测试资料"
-        profile.familyName = "王"
-        profile.givenName = "小明"
         profile.sex = "男"
         // Keep the historical table fixture on lunar New Year after EOT;
         // NativeSolarTimeTests separately verifies the civil-midnight crossing.
@@ -104,32 +101,6 @@ final class NativePluginTests: XCTestCase {
         XCTAssertEqual(value(after, "节气 / 三元"), "芒种 · 上元")
         XCTAssertEqual(value(after, "局数"), "阳遁6局")
     }
-    func testChengguBundledTable() async throws {
-        let result = try await ChengguPlugin().calculate(input())
-        XCTAssertEqual(value(result, "总骨重"), "4两4钱")
-        XCTAssertNotNil(value(result, "历史原诗（非现实判定）"))
-    }
-    func testKangxiNameCountsAndSource() async throws {
-        let result = try await XingmingPlugin().calculate(input())
-        XCTAssertEqual(result.status, .complete)
-        XCTAssertEqual(value(result, "总格"), "15 · 土")
-        XCTAssertEqual(value(result, "逐字笔画"), "王 4 / 小 3 / 明 8")
-        XCTAssertTrue(value(result, "笔画口径")?.contains("康熙") == true)
-    }
-    func testUnsupportedNameCharacterDoesNotGuess() async throws {
-        var request = input()
-        request.profile.givenName = "🌙"
-        let result = try await XingmingPlugin().calculate(request)
-        XCTAssertEqual(result.status, .unavailable)
-        XCTAssertTrue(result.limitations.joined().contains("缺少"))
-    }
-    func testExplicitUnknownSurnameDoesNotReuseSavedName() async throws {
-        var request = input()
-        request.profile.unknownFields.insert(.surname)
-        let result = try await XingmingPlugin().calculate(request)
-        XCTAssertEqual(result.status, .unavailable)
-        XCTAssertTrue(result.limitations.joined().contains("旧姓名"))
-    }
     func testExplicitUnknownGenderDoesNotReuseSavedGenderForFortune() async throws {
         var request = input()
         request.profile.unknownFields.insert(.gender)
@@ -140,11 +111,8 @@ final class NativePluginTests: XCTestCase {
         var request = input()
         request.profile.unknownFields.insert(.birthTimeZone)
         let bazi = try await BaziPlugin().calculate(request)
-        let chenggu = try await ChengguPlugin().calculate(request)
         XCTAssertEqual(bazi.status, .unavailable)
         XCTAssertTrue(bazi.rows.isEmpty)
-        XCTAssertEqual(chenggu.status, .unavailable)
-        XCTAssertTrue(chenggu.rows.isEmpty)
     }
     func testUnknownTimeOnSolarTermDateShowsAlternatives() async throws {
         var request = input()
@@ -162,7 +130,7 @@ final class NativePluginTests: XCTestCase {
         let outside = ISO8601DateFormatter().date(from: "1800-01-01T00:00:00+08:00")!
         request.profile.birthDate = outside
         request.castingDate = outside
-        for plugin in NativePlugins.all where ![OracleMethod.xingming, .tarot].contains(plugin.descriptor.method) {
+        for plugin in NativePlugins.all where plugin.descriptor.method != .tarot {
             let result = try await plugin.calculate(request)
             XCTAssertEqual(result.status, .unavailable, "\(plugin.descriptor.method)")
         }
@@ -221,26 +189,6 @@ final class NativePluginTests: XCTestCase {
         XCTAssertTrue(value(a, "起卦方式")?.contains("大衍") == true)
         XCTAssertEqual(value(a, "蓍草三变归奇过程")?.components(separatedBy: "\n").count, 6)
     }
-    func testKangxiSpecificGlyphsAndCompatibilityCharacters() {
-        XCTAssertEqual(XingmingPlugin.kangxiCount("清"), 12)
-        XCTAssertEqual(XingmingPlugin.kangxiCount("華"), 14)
-        XCTAssertEqual(XingmingPlugin.kangxiCount("陳"), 16)
-        XCTAssertEqual(XingmingPlugin.kangxiCount("張"), 11)
-        XCTAssertEqual(XingmingPlugin.kangxiCount("朗"), 11)
-        XCTAssertEqual(XingmingPlugin.kangxiCount("朗"), 10)
-        XCTAssertEqual(XingmingPlugin.kangxiCount("廊"), 12)
-        XCTAssertEqual(XingmingPlugin.kangxiCount("廊"), 13)
-    }
-    func testSimplifiedNameProducesUnconfirmedTraditionalCandidate() async throws {
-        var request = input()
-        request.profile.familyName = "张"
-        request.profile.givenName = "华"
-        let result = try await XingmingPlugin().calculate(request)
-        XCTAssertEqual(result.status, .partial)
-        XCTAssertTrue(value(result, "计算字形")?.contains("張 · 華") == true)
-        XCTAssertTrue(value(result, "逐字笔画")?.contains("張 11 / 華 14") == true)
-        XCTAssertTrue(value(result, "输入字形原表笔画")?.contains("张 7") == true)
-    }
     func testEnglishResultsPreserveLineValuesAndLabelClassicalSource() async throws {
         var request = input()
         request.manualLines = [9, 7, 7, 7, 7, 7]
@@ -261,17 +209,6 @@ final class NativePluginTests: XCTestCase {
         XCTAssertTrue(value(english, "Changing line 1 · classical Chinese")?.contains("潛龍，勿用") == true)
     }
 
-    func testEnglishBoneWeightAndNameKeepHistoricalTextAndUserCharacters() async throws {
-        let request = input()
-        try await AppLanguage.$override.withValue(.english) {
-            let weight = try await ChengguPlugin().calculate(request)
-            XCTAssertEqual(value(weight, "Total weight"), "4 liang 4 qian")
-            XCTAssertTrue(value(weight, "Historical verse")?.contains("Classical Chinese:") == true)
-            let name = try await XingmingPlugin().calculate(request)
-            XCTAssertEqual(value(name, "Total grid"), "15 · Earth")
-            XCTAssertEqual(value(name, "Strokes per character"), "王 4 / 小 3 / 明 8")
-        }
-    }
     func testQimenLanguageChangesDoNotAlterPalaceAssignments() async throws {
         let request = input()
         let english = try await AppLanguage.$override.withValue(.english) {

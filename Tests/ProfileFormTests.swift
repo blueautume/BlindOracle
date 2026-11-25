@@ -45,7 +45,7 @@ final class ProfileFormTests: XCTestCase {
 
     func testLegacyProfileWithoutRecordedClockDoesNotDisplayOrSaveNoon() throws {
         var profile = OracleProfile()
-        profile.name = "陈平"
+        profile.alias = "陈平"
         let draft = ProfileFormDraft(profile: profile)
         XCTAssertFalse(draft.profile.birthTimeKnown)
         let saved = try draft.validatedProfile()
@@ -54,15 +54,16 @@ final class ProfileFormTests: XCTestCase {
         XCTAssertTrue(saved.unknownFields.contains(.birthTime))
     }
 
-    func testNameOnlyValidationPreservesPreciseBirthdayAndDoesNotInventMissingFacts() throws {
-        var profile = OracleProfile(); profile.name = "陈平"
+    func testAliasOnlyValidationPreservesPreciseBirthdayAndDoesNotInventMissingFacts() throws {
+        var profile = OracleProfile(); profile.alias = "陈平"
         profile.birthDate = Date(timeIntervalSince1970: 1_000_000_037)
         profile.birthDateText = "2001-09-09"; profile.birthTimeText = "09:46:37"
         profile.birthTimeKnown = true; profile.birthTimeZoneID = "Asia/Shanghai"
         profile.unknownFields = [.birthCoordinates, .birthPlace]
         var draft = ProfileFormDraft(profile: profile)
-        draft.profile.name = "陈平安"
+        draft.profile.alias = "陈平安"
         let saved = try draft.validatedProfile()
+        XCTAssertEqual(saved.alias, "陈平安")
         XCTAssertEqual(saved.birthDate, profile.birthDate)
         XCTAssertEqual(saved.birthDateText, profile.birthDateText)
         XCTAssertEqual(saved.birthTimeText, profile.birthTimeText)
@@ -74,7 +75,7 @@ final class ProfileFormTests: XCTestCase {
     func testUnknownDatesRemainUnknownAndTwoDraftsNeverShareClockState() throws {
         var first = ProfileFormDraft(profile: OracleProfile())
         var second = ProfileFormDraft(profile: OracleProfile())
-        first.profile.name = "甲"; second.profile.name = "乙"
+        first.profile.alias = "甲"; second.profile.alias = "乙"
         first.birthDateKnown = true; first.birthDateChoiceChanged = true
         first.birthClockEdited = true
         first.profile.birthTimeZoneID = "Asia/Tokyo"
@@ -92,7 +93,7 @@ final class ProfileFormTests: XCTestCase {
         XCTAssertNotEqual(savedFirst.id, savedSecond.id)
     }
 
-    func testCanceledDraftRetainsClockEditsAlongsideInvalidCoordinatesAndMissingName() throws {
+    func testCanceledDraftRetainsClockEditsAlongsideInvalidCoordinatesAndMissingAlias() throws {
         var draft = ProfileFormDraft(profile: OracleProfile())
         draft.birthDateKnown = true; draft.birthDateChoiceChanged = true
         draft.profile.birthTimeKnown = true; draft.birthTimeChoiceChanged = true
@@ -113,19 +114,18 @@ final class ProfileFormTests: XCTestCase {
         XCTAssertFalse(snapshot.unknownFields.contains(.birthDate))
         XCTAssertFalse(snapshot.unknownFields.contains(.birthTime))
         XCTAssertFalse(snapshot.declaredUnknownFields?.contains(.birthDate) == true)
-        XCTAssertEqual(snapshot.resolvedName, "")
+        XCTAssertEqual(snapshot.normalizedAlias, "")
         let restored = ProfileFormDraft(profile: snapshot)
         XCTAssertEqual(restored.birthDate, draft.birthDate)
         XCTAssertTrue(restored.birthDateKnown)
         XCTAssertTrue(restored.profile.birthTimeKnown)
     }
 
-    func testMissingNameIsAcceptedAndInvalidCoordinatesPreventFinalSubmission() throws {
+    func testMissingAliasIsAcceptedAndInvalidCoordinatesPreventFinalSubmission() throws {
         var draft = ProfileFormDraft(profile: OracleProfile())
         let anonymous = try draft.validatedProfile()
-        XCTAssertNil(anonymous.name)
         XCTAssertNil(anonymous.alias)
-        draft.profile.name = "甲"; draft.profile.currentLatitude = 91
+        draft.profile.alias = "甲"; draft.profile.currentLatitude = 91
         XCTAssertThrowsError(try draft.validatedProfile())
         draft.profile.currentLatitude = nil; draft.profile.currentTimeZoneID = "Invalid/Timezone"
         XCTAssertThrowsError(try draft.validatedProfile())

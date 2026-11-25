@@ -547,7 +547,7 @@ final class OracleProgressTests: XCTestCase {
     }
 
     @MainActor func testTextOnlyContinuationDoesNotImportAnUncitedPersonFromAnEarlierTopic() async throws {
-        var chen = OracleProfile(); chen.name = "陈平"
+        var chen = OracleProfile(); chen.alias = "陈平"
         let workEvidence = "陈平旧工作盘面专属线索"
         var work = savedReading(question: "陈平今天的工作怎么样？", evidence: workEvidence, seed: 41)
         work.input.profile = chen
@@ -562,7 +562,7 @@ final class OracleProgressTests: XCTestCase {
             .plan(try mistakenIntake(continuing: loveAnswer, expanded: "陈平这周的感情怎么样？"),
                   requiringReference: loveAnswer.id),
             .checkedReply(reply, questionIncludes: [raw, "感情"], priorTurn: loveQuestion.content,
-                          includesEvidence: nil, excludesEvidence: workEvidence, questionExcludes: [chen.resolvedName])
+                          includesEvidence: nil, excludesEvidence: workEvidence, questionExcludes: [chen.normalizedAlias])
         ])
         let conversation = OracleConversation(messages: [
             ChatMessage(role: .user, content: work.input.question),
@@ -576,7 +576,7 @@ final class OracleProgressTests: XCTestCase {
         try await waitUntil { !store.isBusy }
 
         XCTAssertEqual(store.messages.dropLast().last?.content, raw)
-        XCTAssertFalse(store.messages.dropLast().last?.resolvedQuestion?.contains(chen.resolvedName) ?? false)
+        XCTAssertFalse(store.messages.dropLast().last?.resolvedQuestion?.contains(chen.normalizedAlias) ?? false)
         XCTAssertEqual(store.messages.last?.content, reply)
         XCTAssertNil(store.messages.last?.runID)
         XCTAssertNil(store.pendingPlan)
@@ -644,8 +644,8 @@ final class OracleProgressTests: XCTestCase {
     }
 
     @MainActor func testChangedParticipantStartsASeparateReadingWithTheExpandedQuestion() async throws {
-        var chen = OracleProfile(); chen.name = "陈平"
-        var li = OracleProfile(); li.name = "李岚"
+        var chen = OracleProfile(); chen.alias = "陈平"
+        var li = OracleProfile(); li.alias = "李岚"
         let raw = "换成李岚呢？"
         let expanded = "李岚这周的工作怎么样？"
         let oldQuestion = ChatMessage(role: .user, content: "陈平这周的工作怎么样？")
@@ -697,8 +697,8 @@ final class OracleProgressTests: XCTestCase {
             (.tarot, "用塔罗牌计算今晚的运势"), (.liuyao, "再用六爻再试试呢？"),
             (.meihua, "再用梅花易数分析一下"), (.qimen, "再用奇门遁甲计算一下"),
             (.xiaoliuren, "再用小六壬试试看"), (.bazi, "再用八字分析一下"),
-            (.ziwei, "再用紫微斗数试试"), (.chenggu, "再用称骨计算一下"),
-            (.xingming, "再用姓名五格分析一下"), (.astrology, "再用西方占星试试")
+            (.ziwei, "再用紫微斗数试试"),
+            (.astrology, "再用西方占星试试")
         ]
         for action in ["reply", "intake"] {
             for (method, raw) in cases {
@@ -873,7 +873,7 @@ final class OracleProgressTests: XCTestCase {
         if let person {
             body["subject"] = "他人"
             body["participantIDs"] = [person.id.uuidString]
-            body["participantNames"] = [person.resolvedName]
+            body["participantNames"] = [person.normalizedAlias]
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
     }

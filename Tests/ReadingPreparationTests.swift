@@ -4,7 +4,7 @@ import XCTest
 final class ReadingPreparationTests: XCTestCase {
     private func profile(_ name: String = "张三") -> OracleProfile {
         var person = OracleProfile()
-        person.name = name; person.sex = "男"
+        person.alias = name; person.sex = "男"
         person.birthDate = ISO8601DateFormatter().date(from: "1990-01-02T08:30:00+08:00")
         person.birthDateText = "1990-01-02"; person.birthTimeText = "08:30"
         person.birthTimeKnown = true; person.birthTimeZoneID = "Asia/Shanghai"
@@ -32,11 +32,10 @@ final class ReadingPreparationTests: XCTestCase {
         OracleMethod.allCases.map { method in
             let fields: [OracleField]
             switch method {
-            case .bazi, .chenggu: fields = [.birthDate, .birthTimeZone, .birthCoordinates]
+            case .bazi: fields = [.birthDate, .birthTimeZone, .birthCoordinates]
             case .astrology: fields = [.birthDate, .birthTimeZone]
             case .ziwei: fields = [.birthDate, .birthTime, .gender, .birthTimeZone, .birthCoordinates]
             case .qimen, .xiaoliuren: fields = [.currentLocation]
-            case .xingming: fields = [.surname, .givenName]
             default: fields = []
             }
             return OraclePluginDescriptor(method: method, version: "test", summary: "", requiredFields: fields,
@@ -45,7 +44,7 @@ final class ReadingPreparationTests: XCTestCase {
     }
 
     private func emptyNamedProfile() throws -> OracleProfile {
-        try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "张三")], to: []).profiles.first)
+        try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "张三")], to: []).profiles.first)
     }
 
     func testMandatoryZiweiBlocksEntirePlanInsteadOfRunningAnAvailableAlternative() throws {
@@ -76,26 +75,25 @@ final class ReadingPreparationTests: XCTestCase {
         var person = profile()
         person.birthPlace = "北京"; person.unknownFields.insert(.birthTimeZone)
         person.declaredUnknownFields = []
-        let report = ReadingPreparationPolicy.evaluate(plan: plan([.bazi, .chenggu, .astrology]), participants: [person], descriptors: descriptors, castingProfile: castingSite())
+        let report = ReadingPreparationPolicy.evaluate(plan: plan([.bazi, .astrology]), participants: [person], descriptors: descriptors, castingProfile: castingSite())
         XCTAssertEqual(report.runnableMethods, [.xiaoliuren])
-        XCTAssertEqual(report.omissions.map(\.method), [.bazi, .chenggu, .astrology])
+        XCTAssertEqual(report.omissions.map(\.method), [.bazi, .astrology])
         XCTAssertTrue(report.assessments.filter { $0.method != .xiaoliuren }.allSatisfy { $0.blocking.contains { $0.field == .birthTimeZone } })
         XCTAssertEqual(report.questions.filter { $0.field == .birthTimeZone }.count, 1)
         XCTAssertTrue(report.summary.contains("出生时区未确定"))
     }
 
-    func testExplicitUnknownTimeAllowsMandatoryBaziChengguAndAstrologyPartialResults() {
+    func testExplicitUnknownTimeAllowsMandatoryBaziAndAstrologyPartialResults() {
         var person = profile()
         person.birthTimeKnown = false; person.unknownFields.insert(.birthTime)
         person.declaredUnknownFields = [.birthTime]
-        let requested: [OracleMethod] = [.bazi, .chenggu, .astrology]
+        let requested: [OracleMethod] = [.bazi, .astrology]
         let report = ReadingPreparationPolicy.evaluate(plan: plan(requested, mandatory: requested), participants: [person], descriptors: descriptors)
         XCTAssertTrue(report.canProceed)
         XCTAssertEqual(Set(report.runnableMethods), Set(requested))
         XCTAssertTrue(report.omissions.isEmpty)
         XCTAssertFalse(report.questions.contains { $0.field == .birthTime })
         XCTAssertTrue(report.assessments.first { $0.method == .bazi }?.limitations.joined().contains("必要候选") == true)
-        XCTAssertTrue(report.assessments.first { $0.method == .chenggu }?.limitations.joined().contains("范围") == true)
         XCTAssertTrue(report.assessments.first { $0.method == .astrology }?.limitations.joined().contains("全天星位区间") == true)
         person.birthLatitude = nil; person.birthLongitude = nil; person.sex = "未提供"
         let stillPartial = ReadingPreparationPolicy.evaluate(plan: plan([.bazi, .astrology]), participants: [person], descriptors: descriptors)
@@ -158,13 +156,13 @@ final class ReadingPreparationTests: XCTestCase {
     func testPersonalMethodsRequireSelectedProfileWhileTarotNeedsOnlyLaterInteraction() {
         let personal = ReadingPreparationPolicy.evaluate(plan: plan([.bazi], mandatory: [.bazi]), participants: [], descriptors: descriptors)
         XCTAssertTrue(personal.strictBlocked)
-        XCTAssertEqual(personal.questions.first?.field, .name)
+        XCTAssertEqual(personal.questions.first?.field, .alias)
         XCTAssertNil(personal.assessments.first?.participantID)
         let tarot = ReadingPreparationPolicy.evaluate(plan: plan([.tarot], mandatory: [.tarot]), participants: [], descriptors: descriptors)
         XCTAssertTrue(tarot.canProceed)
         XCTAssertTrue(tarot.missing.isEmpty)
         XCTAssertTrue(tarot.assessments.first?.requiresUserInteraction == true)
-        var anonymous = profile(); anonymous.name = nil
+        var anonymous = profile(); anonymous.alias = nil
         let ready = ReadingPreparationPolicy.evaluate(plan: plan([.bazi]), participants: [anonymous], descriptors: descriptors)
         XCTAssertEqual(ready.runnableMethods, [.bazi])
         XCTAssertEqual(ready.assessments.first?.participantName, anonymous.anonymousCode)
@@ -173,17 +171,17 @@ final class ReadingPreparationTests: XCTestCase {
 
     func testBlankAnonymousProfileFallsBackOnlyToAvailableEventMethodForFlexiblePlans() {
         let anonymous = OracleProfile(alias: "占问人")
-        let selected: [OracleMethod] = [.ziwei, .xingming]
+        let selected: [OracleMethod] = [.bazi, .ziwei]
         let report = ReadingPreparationPolicy.evaluate(plan: plan(selected), participants: [anonymous], descriptors: descriptors, castingProfile: castingSite())
         XCTAssertTrue(report.canProceed)
         XCTAssertEqual(report.runnableMethods, [.xiaoliuren])
         XCTAssertEqual(report.omissions.map(\.method), selected)
         XCTAssertTrue(report.omissions.allSatisfy { $0.participantID == anonymous.id && $0.participantName == "占问人" })
-        XCTAssertEqual(report.assessments.first { $0.method == .xingming }?.blocking.map(\.field), [.surname, .givenName])
+        XCTAssertTrue(report.assessments.first { $0.method == .bazi }?.blocking.contains { $0.field == .birthDate } == true)
         let noFallback = ReadingPreparationPolicy.evaluate(plan: plan(selected), participants: [anonymous],
             descriptors: descriptors.filter { $0.method != .xiaoliuren })
         XCTAssertFalse(noFallback.canProceed)
-        let strict = ReadingPreparationPolicy.evaluate(plan: plan(selected, mandatory: [.xingming]),
+        let strict = ReadingPreparationPolicy.evaluate(plan: plan(selected, mandatory: [.bazi]),
             participants: [anonymous], descriptors: descriptors)
         XCTAssertTrue(strict.strictBlocked)
         XCTAssertTrue(strict.runnableMethods.isEmpty)
@@ -191,7 +189,7 @@ final class ReadingPreparationTests: XCTestCase {
 
     func testBlankAnonymousProfileCannotPretendAnEventFallbackHasACastingPlace() {
         let anonymous = OracleProfile(alias: "占问人")
-        let report = ReadingPreparationPolicy.evaluate(plan: plan([.ziwei, .xingming]),
+        let report = ReadingPreparationPolicy.evaluate(plan: plan([.ziwei, .bazi]),
             participants: [anonymous], descriptors: descriptors)
         XCTAssertFalse(report.canProceed)
         XCTAssertTrue(report.runnableMethods.isEmpty)
@@ -219,17 +217,6 @@ final class ReadingPreparationTests: XCTestCase {
         XCTAssertFalse(report.canProceed)
         XCTAssertEqual(report.assessments.first?.blocking.map(\.state), [.invalid, .invalid])
         XCTAssertEqual(Set(report.questions.map(\.field)), Set([.birthDate, .birthTimeZone]))
-    }
-
-    func testUniformNameIsNeverAutomaticallySplitForXingming() {
-        var person = profile()
-        let report = ReadingPreparationPolicy.evaluate(plan: plan([.xingming], mandatory: [.xingming]), participants: [person], descriptors: descriptors)
-        XCTAssertFalse(report.canProceed)
-        XCTAssertEqual(report.missing.first?.fields, [.surname, .givenName])
-        person.familyName = "张"; person.givenName = "三"
-        XCTAssertTrue(ReadingPreparationPolicy.evaluate(plan: plan([.xingming], mandatory: [.xingming]), participants: [person], descriptors: descriptors).canProceed)
-        person.givenName = "一二三四五"
-        XCTAssertEqual(ReadingPreparationPolicy.evaluate(plan: plan([.xingming]), participants: [person], descriptors: descriptors).assessments.first?.blocking.first?.state, .invalid)
     }
 
     func testMandatoryDescriptorRequirementsAreHonoredButMixedUsesActualGuardMinimum() {

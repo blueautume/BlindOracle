@@ -5,7 +5,6 @@ enum ReadingContinuationPolicy {
     private static let methodNames: [(OracleMethod, String)] = [
         (.bazi, "八字|四柱"), (.ziwei, "紫微斗数|紫微|紫薇"), (.liuyao, "六爻"),
         (.meihua, "梅花易数|梅花"), (.qimen, "奇门遁甲|奇门"), (.xiaoliuren, "小六壬"),
-        (.chenggu, "称骨"), (.xingming, "姓名五格|五格|姓名"),
         (.astrology, "西方占星|占星|星盘"), (.tarot, "塔罗牌|塔罗|塔羅|tarot")
     ]
     private static let recastPatterns = [
@@ -74,7 +73,7 @@ enum ReadingContinuationPolicy {
 
     static func scopeChange(question: String, run: OracleRun?, profiles: [OracleProfile], selfProfileID: UUID? = nil) -> ScopeChange {
         var seen = Set<UUID>()
-        let savedPeople = run?.input.readingParticipants.filter { !$0.resolvedName.isEmpty } ?? []
+        let savedPeople = run?.input.readingParticipants.filter { !$0.normalizedAlias.isEmpty } ?? []
         let directory = (profiles + savedPeople).filter { seen.insert($0.id).inserted }
         if explicitlyChangesScope(question, profiles: directory) { return .explicit }
         guard let run, !isSavedTarotExplanation(question),
@@ -189,8 +188,7 @@ enum ReadingContinuationPolicy {
             let fullRange = NSRange(compact.startIndex..<compact.endIndex, in: compact)
             for (method, names) in methodNames {
                 guard !declined.contains(method) else { continue }
-                // "姓名资料" is an ordinary profile field, not a calculation request.
-                let name = "(?:" + (method == .xingming ? "姓名五格|五格|姓名学|姓名数理" : names) + ")"
+                let name = "(?:" + names + ")"
                 var patterns = [
                     additions + ".{0,20}" + name,
                     #"(?:再用|也用|再按|也按|再根据)"# + name + calculationModifiers + calculationVerb,
@@ -279,7 +277,7 @@ enum ReadingContinuationPolicy {
         let compact = clause.filter { !$0.isWhitespace }
         if compact.range(of: #"^(?:我)?(?:只(?:是)?|先)(?:问问|问一下|了解一下|咨询一下)(?:而已)?$"#, options: .regularExpression) != nil { return true }
         let method = "(?:" + methodNames.map { $0.1 }.joined(separator: "|") + ")"
-        let fields = #"(?:资料|信息|字段|生辰|生日|出生日期|出生时间|出生时辰|时辰|性别|排盘性别|姓名|出生地|时区)"#
+        let fields = #"(?:资料|信息|字段|生辰|生日|出生日期|出生时间|出生时辰|时辰|性别|排盘性别|代称|出生地|时区)"#
         let preparation = method + calculationModifiers + "(?:" + calculationVerb + ")?"
             + #"(?:的话|之前|前)?(?:还|先)?(?:需要|要|需不需要|要不要)(?:先)?(?:准备|提供|填写|补充|知道)?(?:什么|哪些|啥|多少|我的)?"#
             + "(?:" + fields + #"|(?=[吗么呢？?]|$))"#
@@ -351,7 +349,7 @@ enum ReadingContinuationPolicy {
         let reference = #"(?:第[一二三四五1-5]张牌|(?:这|那)张牌|现状牌|影响牌|建议牌|澄清牌|补牌|原牌阵|原牌面|原结果)"#
         let explanation = #"(?:解释|解读|理解|含义|意思|说明|为什么|为何|关系|正位|逆位|联系|指什么)"#
         let mixedIntent = #"(?:不|别|不要|无需|不必|不想)(?:再|只|仅)?(?:解释|解读|说明)|(?:并且?|顺便|另外|同时|还想|接着)(?:问|看看|算|帮我看|补抽|加抽|补算|补一张|补牌)"#
-        let optedOut = #"^(?:请)?(?:我(?:并)?不是要|不要|不用|无需|不必|别|不想|先不|暂不|不)(?:现在|再|重新){0,2}(?:补牌|补一张|补抽(?:一张)?牌?|抽(?:一张|一次|三张)?牌?|重抽(?:一张|牌)?|重算|算|八字|紫微|六爻|梅花|奇门|小六壬|称骨|占星|姓名五格)(?:了|吧)?$"#
+        let optedOut = #"^(?:请)?(?:我(?:并)?不是要|不要|不用|无需|不必|别|不想|先不|暂不|不)(?:现在|再|重新){0,2}(?:补牌|补一张|补抽(?:一张)?牌?|抽(?:一张|一次|三张)?牌?|重抽(?:一张|牌)?|重算|算|八字|紫微|六爻|梅花|奇门|小六壬|占星)(?:了|吧)?$"#
         var explainsCard = false
         for clause in question.components(separatedBy: CharacterSet(charactersIn: "，,。；;！!？?\n")) {
             let compact = clause.filter { !$0.isWhitespace }
@@ -371,17 +369,13 @@ enum ReadingContinuationPolicy {
     private static func sameInputs(method: OracleMethod, original: OracleInput, candidate: OracleInput,
                                    oldPerson: OracleProfile, newPerson: OracleProfile) -> Bool {
         switch method {
-        case .xingming:
-            return oldPerson.familyName.trimmingCharacters(in: .whitespacesAndNewlines) == newPerson.familyName.trimmingCharacters(in: .whitespacesAndNewlines)
-                && oldPerson.givenName.trimmingCharacters(in: .whitespacesAndNewlines) == newPerson.givenName.trimmingCharacters(in: .whitespacesAndNewlines)
-                && sameUnknowns([.surname, .givenName], oldPerson, newPerson)
-        case .bazi, .chenggu, .ziwei, .astrology:
+        case .bazi, .ziwei, .astrology:
             guard sameBirth(oldPerson, newPerson) else { return false }
             let hasTime = oldPerson.birthTimeKnown && !effectiveUnknowns(oldPerson).contains(.birthTime)
             if method == .ziwei || (method == .bazi && hasTime) {
                 guard oldPerson.sex == newPerson.sex, sameUnknowns([.gender], oldPerson, newPerson) else { return false }
             }
-            if [.bazi, .ziwei, .chenggu].contains(method) {
+            if [.bazi, .ziwei].contains(method) {
                 let fields: Set<OracleField> = [.birthCoordinates, .birthPlace]
                 guard sameUnknowns(fields, oldPerson, newPerson),
                       (oldPerson.declaredUnknownFields ?? []).intersection(fields) == (newPerson.declaredUnknownFields ?? []).intersection(fields) else { return false }
@@ -541,7 +535,7 @@ enum ReadingContinuationPolicy {
         let compact = commandQuestion.filter { character in
             !character.isWhitespace && !character.unicodeScalars.allSatisfy { CharacterSet.punctuationCharacters.contains($0) }
         }
-        let method = #"(?:六爻|塔罗|塔羅|tarot|梅花|八字|紫微|紫薇|占星|小六壬|奇门|姓名五格|称骨)"#
+        let method = #"(?:六爻|塔罗|塔羅|tarot|梅花|八字|紫微|紫薇|占星|小六壬|奇门)"#
         let qualification = #"(?:(?:只|仅|必须)?(?:用|按|按照)|改用|换用|再用)"# + method
         let politePrefix = #"(?:请|请你|麻烦|麻烦你|帮我|替我|给我|我想|我要|我是想|我是要|我需要|能否|可以)"#
         let politeSuffix = #"(?:吧|吗|呢|好吗|可以吗|谢谢)"#
@@ -562,8 +556,6 @@ enum EnglishConversation {
         (.meihua, #"mei[ -]?hua(?: yi[ -]?shu)?|plum blossom(?: divination)?"#),
         (.qimen, #"qi[ -]?men(?: dun[ -]?jia)?"#),
         (.xiaoliuren, #"xiao[ -]?liu[ -]?ren"#),
-        (.chenggu, #"cheng[ -]?gu|bone[ -]weight(?: reading)?"#),
-        (.xingming, #"xing[ -]?ming|five[ -]grid(?: name analysis)?|chinese name numerology"#),
         (.astrology, #"western astrology|(?<!purple star )astrology|natal chart"#),
         (.tarot, #"tarot"#)
     ]

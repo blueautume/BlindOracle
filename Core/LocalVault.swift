@@ -60,7 +60,15 @@ final class LocalVault {
         guard !requiresAccountDeletionCleanup else { return fallback }
         let url = directory.appendingPathComponent(name + ".json")
         guard FileManager.default.fileExists(atPath: url.path) else { return fallback }
-        do { return try decoder.decode(type, from: Data(contentsOf: url)) }
+        do {
+            let original = try Data(contentsOf: url)
+            if let migrated = RetiredMethodArchive.migrate(original, named: name),
+               let value = try? decoder.decode(type, from: migrated) {
+                try? write(migrated, to: url)
+                return value
+            }
+            return try decoder.decode(type, from: original)
+        }
         catch {
             // Preserve the unreadable original for recovery rather than silently replacing it.
             preserveRecoveryCopy(name)
@@ -76,12 +84,15 @@ final class LocalVault {
         if unreadableFiles.contains(name), !preserveRecoveryCopy(name) {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
         }
+        try write(data, to: url)
+        unreadableFiles.remove(name)
+    }
+    private func write(_ data: Data, to url: URL) throws {
         #if os(iOS)
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
         try data.write(to: url, options: .atomic)
         #endif
-        unreadableFiles.remove(name)
     }
     func contains(_ name: String) -> Bool {
         !requiresAccountDeletionCleanup && FileManager.default.fileExists(atPath: directory.appendingPathComponent(name + ".json").path)
@@ -163,6 +174,79 @@ final class LocalVault {
         }
         unreadableFiles.remove("preferences")
         recoveryCopies.removeValue(forKey: "preferences")
+    }
+}
+
+/// Upgrades only app-owned reading archives. Historical chat text remains
+/// readable, while retired chart data can no longer enter the live method enum.
+private enum RetiredMethodArchive {
+    private static let retired = ["chenggu", "xingming"]
+    private static let methodLists = ["methods", "mandatoryMethods"]
+    private static let methodRecords = ["results", "omittedMethods", "interactions", "activities", "requests"]
+
+    static func migrate(_ data: Data, named name: String) -> Data? {
+        guard ["readings", "conversation-history", "conversation", "pending-intake"].contains(name)
+                || name.range(of: #"^conversation-[0-9]+$"#, options: .regularExpression) != nil,
+              retired.contains(where: { data.range(of: Data("\"\($0)\"".utf8)) != nil }),
+              var archive = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+        var changed = false
+        if name == "readings", let runs = archive as? [[String: Any]] {
+            let retained = runs.filter { run in
+                guard let plan = run["plan"] as? [String: Any], isRetiredPlan(plan) else { return true }
+                return (run["results"] as? [[String: Any]] ?? []).contains { !isRetiredMethod($0["method"]) }
+            }
+            changed = retained.count != runs.count
+            archive = retained
+        } else if name == "pending-intake", let plan = archive as? [String: Any], isRetiredPlan(plan) {
+            changed = true
+            archive = NSNull()
+        }
+        let updated = removingMethods(from: archive, changed: &changed)
+        guard changed else { return nil }
+        return try? JSONSerialization.data(withJSONObject: updated, options: [.fragmentsAllowed, .prettyPrinted, .sortedKeys])
+    }
+
+    private static func isRetiredMethod(_ value: Any?) -> Bool {
+        guard let method = value as? String else { return false }
+        return retired.contains(method)
+    }
+
+    private static func isRetiredPlan(_ plan: [String: Any]) -> Bool {
+        guard let methods = plan["methods"] as? [String], !methods.isEmpty else { return false }
+        return methods.allSatisfy(retired.contains)
+    }
+
+    private static func removingMethods(from value: Any, changed: inout Bool) -> Any {
+        if let values = value as? [Any] {
+            return values.map { removingMethods(from: $0, changed: &changed) }
+        }
+        guard var record = value as? [String: Any] else { return value }
+        if let plan = record["pendingPlan"] as? [String: Any], isRetiredPlan(plan) {
+            record.removeValue(forKey: "pendingPlan")
+            changed = true
+        }
+        if let interaction = record["pendingInteraction"] as? [String: Any],
+           let plan = interaction["plan"] as? [String: Any], isRetiredPlan(plan) {
+            record.removeValue(forKey: "pendingInteraction")
+            changed = true
+        }
+        for key in methodLists {
+            guard let methods = record[key] as? [String] else { continue }
+            let retained = methods.filter { !retired.contains($0) }
+            if retained.count != methods.count {
+                record[key] = retained
+                changed = true
+            }
+        }
+        for key in methodRecords {
+            guard let methods = record[key] as? [[String: Any]] else { continue }
+            let retained = methods.filter { !isRetiredMethod($0["method"]) }
+            if retained.count != methods.count {
+                record[key] = retained
+                changed = true
+            }
+        }
+        return record.mapValues { removingMethods(from: $0, changed: &changed) }
     }
 }
 

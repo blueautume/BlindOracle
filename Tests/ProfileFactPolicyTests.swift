@@ -5,6 +5,7 @@ final class ProfileFactPolicyTests: XCTestCase {
     func testRealFactsAcrossFieldTypesMayBePersisted() {
         for text in [
             "姓名：王宁，性别：女，出生时区：Asia/Shanghai。",
+            "代称：小满。",
             "请保存陈平的出生地：上海市黄浦区。",
             "我出生于1991-03-04，帮我看看事业。",
             "出生地纬度：31.23，经度：121.47。",
@@ -17,6 +18,7 @@ final class ProfileFactPolicyTests: XCTestCase {
     func testQuotedScalarValuesAreNotMistakenForReportedProfileStatements() {
         for text in [
             "我叫“陈平”。", "我的姓名是「王宁」。", "出生时间为『08:30』。",
+            "代称：『小满』。", "My alias is \"Blue\".",
             "生日不是“1990-01-02”，更正为1991-03-04。",
             "My name is \"Jane Doe\".", "My name is 'Alex Lee'.",
             "Birthplace: \"Shanghai\". Time zone: `Asia/Shanghai`.",
@@ -71,6 +73,7 @@ final class ProfileFactPolicyTests: XCTestCase {
             "He said, \"My birthplace is Shanghai.\"",
             "According to the example, her birth date is 1990-01-02.",
             "\"My name is Alex Lee.\"", "\"Name: Alex Lee\"",
+            "「代称：小满」", "\"My alias is Blue.\"",
             "She wrote that her gender is female.", "Alex Lee said his birthplace is Shanghai."
         ] { XCTAssertFalse(ProfileFactPolicy.allowsPersistence(in: text), text) }
     }
@@ -78,6 +81,7 @@ final class ProfileFactPolicyTests: XCTestCase {
     func testProfileConsultationAndUncertainQuestionsAreNotFacts() {
         for text in [
             "出生时区是什么意思？", "为什么需要性别？", "如何填写出生地？",
+            "代称是不是小满？", "Alias: Blue?",
             "陈平的生日是不是1990-01-02？", "出生时间是08:30吗？",
             "我想知道为什么要保存姓名。", "请把出生时区解释一下。", "陈平大概是1990-01-02出生。",
             "What is my birth date?", "Why does the app need gender?",
@@ -122,6 +126,7 @@ final class ProfileFactPolicyTests: XCTestCase {
             "出生日期暂定为1990-01-02。", "临时资料：性别为女，出生地为香港。",
             "出生时区暂用Asia/Tokyo。", "只用于本次计算，出生时间08:30。",
             "姓名仅供这次问事使用。", "本轮临时换成这个地点，不入档。",
+            "这是临时代称：小满。",
             "暂以这组出生坐标排盘。", "这是临时姓名，不记入人员目录。",
             "Use a temporary birthplace of Taipei.", "Set the time zone provisionally to Asia/Tokyo.",
             "Use these coordinates for this calculation only.", "Only for this session, use the new birth time.",

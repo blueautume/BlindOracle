@@ -144,18 +144,19 @@ struct CastingLocationDraft: Equatable, Sendable {
         let active = history.archive.conversations.first { $0.id == history.archive.activeConversationID }
         let originalProfiles = vault.load([OracleProfile].self, from: "profiles", fallback: [])
         let storedProfiles = originalProfiles.filter {
-            $0.isAnonymousRecord == true || !($0.alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || !$0.resolvedName.isEmpty || $0.birthDate != nil || !$0.birthPlace.isEmpty
+            $0.isAnonymousRecord == true || !$0.normalizedAlias.isEmpty || $0.birthDate != nil || !$0.birthPlace.isEmpty
         }
         profiles = storedProfiles
         if vault.contains("self-profile-id") {
             selfProfileID = vault.load(UUID?.self, from: "self-profile-id", fallback: nil)
         } else {
             // Prior releases explicitly treated the first legacy record as self.
-            // Named records created by the new directory never acquire this role.
+            // New profiles acquire this role only when selected as self.
             let originalSelf = originalProfiles.first
-            selfProfileID = originalSelf?.name == nil && originalSelf?.isAnonymousRecord != true
+            let migratedSelfID = originalSelf?.wasLegacySelfCandidate == true
                 && storedProfiles.contains(where: { $0.id == originalSelf?.id }) ? originalSelf?.id : nil
+            selfProfileID = migratedSelfID
+            if let migratedSelfID { try? vault.save(Optional(migratedSelfID), as: "self-profile-id") }
         }
         messages = active?.messages ?? []
         runs = vault.load([OracleRun].self, from: "readings", fallback: [])
@@ -239,7 +240,7 @@ struct CastingLocationDraft: Equatable, Sendable {
     private func profileForDirectory(_ profile: OracleProfile) -> OracleProfile {
         var saved = ProfileDirectory.assigningDefaultBirthTimeZone(to: profile)
         saved.updatedAt = Date()
-        saved.isAnonymousRecord = saved.resolvedName.isEmpty ? true : nil
+        saved.isAnonymousRecord = saved.normalizedAlias.isEmpty ? true : nil
         return saved
     }
     @discardableResult func setSelfProfile(id: UUID) -> Bool {
@@ -368,7 +369,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         let excluded = Set(target.excludedNames)
         plan.participantNames = plan.participantNames?.filter { !excluded.contains($0) }
         if !excluded.isEmpty {
-            let excludedIDs = Set(profiles.filter { excluded.contains($0.resolvedName) }.map(\.id))
+            let excludedIDs = Set(profiles.filter { excluded.contains($0.participantLabel) }.map(\.id))
             plan.participantIDs = plan.participantIDs?.filter { !excludedIDs.contains($0) }
         }
         if !target.names.isEmpty || target.includesSelf {
@@ -387,7 +388,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             plan.participantIDs = ids
         } else if target.refersToOther {
             plan.participantIDs = plan.participantIDs?.filter { $0 != selfProfileID }
-            plan.participantNames = plan.participantNames?.filter { $0 != profile.resolvedName && $0 != profile.participantLabel }
+            plan.participantNames = plan.participantNames?.filter { $0 != profile.participantLabel }
         }
         if target.isGroup { plan.subject = "多人" }
         else if target.includesSelf { plan.subject = "本人" }
@@ -402,8 +403,8 @@ struct CastingLocationDraft: Equatable, Sendable {
             var seen = Set<UUID>()
             plan.participantIDs = ids.filter { id in
                 guard validIDs.contains(id), seen.insert(id).inserted, let person = profiles.first(where: { $0.id == id }) else { return false }
-                if person.resolvedName.isEmpty { return true }
-                let sameName = profiles.filter { $0.resolvedName == person.resolvedName }
+                if person.normalizedAlias.isEmpty { return true }
+                let sameName = profiles.filter { $0.normalizedAlias == person.normalizedAlias }
                 return sameName.count <= 1 || pendingPlan?.participantIDs?.contains(id) == true
             }
         }
@@ -421,7 +422,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         if let ids = plan.participantIDs, !ids.isEmpty {
             let selected = ids.compactMap { id in profiles.first(where: { $0.id == id }) }
             plan.participantNames = selected.map(\.participantLabel) + requestedNames.filter { name in
-                !selected.contains { $0.resolvedName == name || $0.participantLabel == name }
+                !selected.contains { $0.participantLabel == name }
             }
         }
         if let ids = plan.participantIDs, ids.count > 1 { plan.subject = "多人" }
@@ -976,7 +977,7 @@ struct CastingLocationDraft: Equatable, Sendable {
     }
 
     private func methodsMentioned(in text: String, positiveRequestsOnly: Bool = false) -> [OracleMethod] {
-        let aliases: [(OracleMethod, [String])] = [(.bazi, ["八字", "四柱"]), (.ziwei, ["紫微", "紫薇"]), (.liuyao, ["六爻"]), (.meihua, ["梅花"]), (.qimen, ["奇门"]), (.xiaoliuren, ["小六壬"]), (.chenggu, ["称骨"]), (.xingming, ["姓名五格", "五格"]), (.astrology, ["占星", "星盘"]), (.tarot, ["塔罗", "塔羅"])]
+        let aliases: [(OracleMethod, [String])] = [(.bazi, ["八字", "四柱"]), (.ziwei, ["紫微", "紫薇"]), (.liuyao, ["六爻"]), (.meihua, ["梅花"]), (.qimen, ["奇门"]), (.xiaoliuren, ["小六壬"]), (.astrology, ["占星", "星盘"]), (.tarot, ["塔罗", "塔羅"])]
         let english = EnglishConversation.methods(in: text, positiveOnly: positiveRequestsOnly)
         let chinese = aliases.filter { entry in
             entry.1.contains { alias in
@@ -1032,7 +1033,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         let aliases: [OracleMethod: String] = [
             .bazi: "八字|四柱", .ziwei: "紫微斗数|紫微|紫薇", .tarot: "塔罗牌|塔罗|塔羅|tarot",
             .meihua: "梅花易数|梅花", .liuyao: "六爻", .qimen: "奇门遁甲|奇门", .xiaoliuren: "小六壬",
-            .chenggu: "称骨", .xingming: "姓名五格|五格|姓名学", .astrology: "西方占星|占星|星盘"
+            .astrology: "西方占星|占星|星盘"
         ]
         let replacement = methods.map(\.progressName).joined(separator: "、")
         guard !replacement.isEmpty else { return question }
@@ -1071,7 +1072,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         let updatesOnlyOriginalPeople = !updates.isEmpty && updates.allSatisfy { update in
             people.contains { person in
                 if let id = update.id { return id == person.id }
-                return update.name == person.resolvedName
+                return update.alias == person.normalizedAlias
             }
         }
         guard transcript.last(where: \.isConversationTurn)?.runID == original.id || updatesOnlyOriginalPeople else { return nil }
@@ -1227,7 +1228,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             return
         }
         if let pending = pendingPlan, ProfileFactPolicy.allowsPersistence(in: text),
-           text.range(of: #"^(?:出生(?:日期|时间|地|时区)|生日|性别|时辰|姓氏|姓名|名字|date of birth|birth(?:day| date| time| ?place)|time zone|gender|sex)\s*[:：是为]?\s*[^，,。；;！？!?\n\r]+[。.!！]*$"#,
+           text.range(of: #"^(?:出生(?:日期|时间|地|时区)|生日|性别|时辰|代称|别名|alias|nickname|date of birth|birth(?:day| date| time| ?place)|time zone|gender|sex)\s*[:：是为]?\s*[^，,。；;！？!?\n\r]+[。.!！]*$"#,
                       options: [.regularExpression, .caseInsensitive]) != nil {
             messages.append(ChatMessage(role: .user, content: text, localProfileCorrection: true))
             prepareConversation(pending, clarification: L10n.text("请在问事单里选择对应的人，手动填写资料。", "Choose the person and enter their details in the form."))
@@ -1406,9 +1407,9 @@ struct CastingLocationDraft: Equatable, Sendable {
         guard plan.draftParticipants == nil, plan.methods.contains(where: \.usesPersonalProfile),
               ProfileFactPolicy.allowsPersistence(in: text), !ReadingContinuationPolicy.isBareRecastRequest(text) else { return }
         let updates = ProfileDirectory.parseExplicitUpdates(in: text, profiles: profiles).filter { update in
-            guard update.id == nil, let name = update.name,
+            guard update.id == nil, let name = update.alias,
                   selfProfileID == nil || ProfileDirectory.explicitSelfName(in: text, profiles: profiles) != name,
-                  !profiles.contains(where: { $0.resolvedName == name || $0.participantLabel == name }) else { return false }
+                  !profiles.contains(where: { $0.participantLabel == name }) else { return false }
             return update.birthDate != nil || update.birthTime != nil || update.birthPlace != nil
                 || update.birthTimeZoneID != nil || update.sex != nil
         }
@@ -1456,7 +1457,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             let scope = ReadingContinuationPolicy.scopeChange(question: text, run: currentRun, profiles: profiles, selfProfileID: selfProfileID)
             var base = scope == .none ? currentRun : nil
             let changesPendingPeople = previousPlan.map { previous in
-                let names = Set((previous.participantNames ?? []) + self.initialIntakeParticipants(for: previous).map(\.resolvedName))
+                let names = Set((previous.participantNames ?? []) + self.initialIntakeParticipants(for: previous).map(\.participantLabel))
                 return !Set(target.names).isSubset(of: names) || !names.isDisjoint(with: target.excludedNames)
                     || (target.includesSelf && previous.subject == "他人")
                     || (target.isGroup && previous.subject != "多人")
@@ -1580,7 +1581,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                     guard !plan.methods.isEmpty else { clarifyReadingExecution(nil); return }
                     let sourcePeople = source?.input.readingParticipants ?? []
                     let sourceIDs = Set(sourcePeople.map(\.id))
-                    let sourceNames = Set(sourcePeople.flatMap { [$0.resolvedName, $0.participantLabel] })
+                    let sourceNames = Set(sourcePeople.map(\.participantLabel))
                     let requestedIDs = Set(plan.participantIDs ?? [])
                     let requestedNames = Set(plan.participantNames ?? [])
                     // Reference validation may already have copied these IDs
@@ -1774,11 +1775,11 @@ struct CastingLocationDraft: Equatable, Sendable {
                 return
             }
             if keepsPendingScope, var previous = previousPlan, plan.understanding?.relation != .ambiguous,
-               plan.resumesPendingQuestion == true || (!asksNewQuestion && (mentionsProfileFacts || !answer.updates.isEmpty || answer.clarification != nil || answer.declinedName || !(previous.requestedFields ?? []).isEmpty || ConversationalIntake.isUnknown(text) || ConversationalIntake.isConfirmation(text))) {
+               plan.resumesPendingQuestion == true || (!asksNewQuestion && (mentionsProfileFacts || !answer.updates.isEmpty || answer.clarification != nil || answer.declinedAlias || !(previous.requestedFields ?? []).isEmpty || ConversationalIntake.isUnknown(text) || ConversationalIntake.isConfirmation(text))) {
                 if plan.resumesPendingQuestion == true, let ids = plan.participantIDs, !ids.isEmpty {
                     previous.participantIDs = ids; previous.participantNames = plan.participantNames
                 }
-                if answer.declinedName { previous.collectionDeclined = true }
+                if answer.declinedAlias { previous.collectionDeclined = true }
                 if answer.clarification == nil { previous.pendingAnswer = nil }
                 prepareConversation(previous, clarification: answer.clarification, pendingAnswer: answer.pendingAnswer)
                 return
@@ -1844,7 +1845,7 @@ struct CastingLocationDraft: Equatable, Sendable {
            current.results.contains(where: { $0.status == .complete || $0.status == .partial }) {
             let participantIDs = Set(current.input.readingParticipants.map(\.id))
             let proposedIDs = Set(plan.participantIDs ?? [])
-            let participantNames = Set(current.input.readingParticipants.flatMap { [$0.resolvedName, $0.participantLabel] })
+            let participantNames = Set(current.input.readingParticipants.map(\.participantLabel))
             let matchesParticipants = (proposedIDs.isEmpty || proposedIDs == participantIDs)
                 && Set(plan.participantNames ?? []).isSubset(of: participantNames)
             let matchesScope = [rawQuestion, question].allSatisfy {
@@ -2489,7 +2490,7 @@ struct CastingLocationDraft: Equatable, Sendable {
     #if DEBUG
     private func seedReadingLibraryPreview() {
         guard !vault.contains("reading-library-fixture") else { return }
-        let people = ProfileDirectory.applying([ProfileUpdate(name: "陈平", birthDate: "1992-06-15", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles
+        let people = ProfileDirectory.applying([ProfileUpdate(alias: "陈平", birthDate: "1992-06-15", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles
         guard writeProfileDirectory(people) else { return }
         var casting = people[0]
         casting.currentPlace = "北京市东城区"

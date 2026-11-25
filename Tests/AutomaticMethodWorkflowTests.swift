@@ -187,7 +187,7 @@ import XCTest
             try? FileManager.default.removeItem(at: directory)
         }
         let vault = LocalVault(directory: directory)
-        var person = OracleProfile(familyName: "陈", givenName: "平", sex: "男",
+        var person = OracleProfile(alias: "陈平", sex: "男",
                                    birthDate: Date(timeIntervalSince1970: 708_568_200),
                                    birthTimeZoneID: "Asia/Shanghai", birthPlace: "上海市黄浦区",
                                    birthLatitude: 31.23, birthLongitude: 121.47,

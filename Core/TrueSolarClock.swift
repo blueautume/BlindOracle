@@ -59,33 +59,6 @@ struct TrueSolarClock: Sendable {
                     apparentClockDate: TrueSolarTime.apparentDate(at: instant, longitude: longitude))
     }
 
-    /// Enumerate every possible solar hour/date for an unknown birth clock.
-    /// Endpoints plus each intervening whole solar hour cover all two-hour
-    /// branches, including partial edge days and historical 23/25-hour days.
-    static func birthHourCandidates(profile: OracleProfile) throws -> [Solar] {
-        let clock = try birth(profile: profile)
-        var civil = Calendar(identifier: .gregorian)
-        civil.timeZone = TimeZone(identifier: clock.zoneID)!
-        guard let interval = civil.dateInterval(of: .day, for: clock.instant) else { throw ClockError.invalidTime }
-        let first = TrueSolarTime.apparentDate(at: interval.start, longitude: clock.longitude)
-        let last = TrueSolarTime.apparentDate(at: interval.end.addingTimeInterval(-0.001), longitude: clock.longitude)
-        guard first <= last else { throw ClockError.invalidTime }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = utc
-        var dates = [first, last]
-        var next = calendar.dateInterval(of: .hour, for: first)!.end
-        while next < last {
-            dates.append(next)
-            next = next.addingTimeInterval(3600)
-        }
-        var seen = Set<String>()
-        return dates.sorted().compactMap { date in
-            let value = solar(date, zone: utc)
-            let key = "\(value.year)-\(value.month)-\(value.day)-\(value.lunar.timeZhiIndex)"
-            return seen.insert(key).inserted ? value : nil
-        }
-    }
-
     var rows: [OracleRow] {
         [
             .init(L10n.text("原始钟表时间", "Original civil time"), civilSolar.ymdhms + " · " + zoneID),

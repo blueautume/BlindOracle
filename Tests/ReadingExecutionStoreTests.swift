@@ -166,7 +166,7 @@ import XCTest
     }
 
     func testChangedParticipantUsesRequestedPersonWhileKeepingOldPersonsReading() async throws {
-        var other = OracleProfile(); other.name = "林舟"
+        var other = OracleProfile(); other.alias = "林舟"
         let raw = "换成林舟，计算他的课程安排"
         let fixture = try makeFixture(raw: raw, expanded: "林舟今天的课程安排如何？", relation: .changedParticipants,
                                       operation: "calculate", coverage: "changed", person: other)
@@ -258,11 +258,11 @@ import XCTest
             ("他说：“我叫陈平，出生日期为1990-01-02。”请解释这句话", "answer", true)
         ]
         for (raw, operation, offline) in cases {
-            var own = OracleProfile(); own.name = "原本人"
-            var chen = OracleProfile(); chen.name = "陈平"
+            var own = OracleProfile(); own.alias = "原本人"
+            var chen = OracleProfile(); chen.alias = "陈平"
             chen.birthDate = Date(timeIntervalSince1970: 788_918_400)
             chen.birthDateText = "1995-01-01"
-            let updates: [[String: Any]] = [["id": chen.id.uuidString, "name": "陈平", "birthDate": "1990-01-02"]]
+            let updates: [[String: Any]] = [["id": chen.id.uuidString, "alias": "陈平", "birthDate": "1990-01-02"]]
             let fixture = try makeFixture(raw: raw, expanded: raw, relation: .newQuestion, operation: operation,
                 coverage: "changed", methods: [.xiaoliuren], plannedProfileUpdates: updates, failPlanning: offline)
             fixture.store.saveProfile(own, creating: true)
@@ -285,8 +285,8 @@ import XCTest
     }
 
     func testHypotheticalUnknownNameStaysInFormInsteadOfCreatingPermanentProfile() async throws {
-        var hypothetical = OracleProfile(); hypothetical.name = "林舟"
-        let raw = "假设姓名为林舟；计算林舟的课程安排"
+        var hypothetical = OracleProfile(); hypothetical.alias = "林舟"
+        let raw = "假设代称为林舟；计算林舟的课程安排"
         let fixture = try makeFixture(raw: raw, expanded: raw, relation: .newQuestion, operation: "calculate",
                                       coverage: "changed", methods: [.tarot], person: hypothetical)
         fixture.store.send(raw)
@@ -299,12 +299,12 @@ import XCTest
     }
 
     func testConfirmedManualCorrectionPersistsWithoutChangingSelfBindingOrStartingAReading() async throws {
-        var own = OracleProfile(); own.name = "原本人"
-        var chen = OracleProfile(); chen.name = "陈平"
+        var own = OracleProfile(); own.alias = "原本人"
+        var chen = OracleProfile(); chen.alias = "陈平"
         chen.birthDate = Date(timeIntervalSince1970: 788_918_400); chen.birthDateText = "1995-01-01"
         let raw = "陈平的出生日期更正为1990-01-02，请保存。"
         let fixture = try makeFixture(raw: raw, expanded: raw, relation: .newQuestion, operation: "collect",
-            coverage: "existing", plannedProfileUpdates: [["id": chen.id.uuidString, "name": "陈平", "birthDate": "1990-01-02"]])
+            coverage: "existing", plannedProfileUpdates: [["id": chen.id.uuidString, "alias": "陈平", "birthDate": "1990-01-02"]])
         fixture.store.saveProfile(own, creating: true)
         fixture.store.saveProfile(chen, creating: true)
         fixture.store.setSelfProfile(id: own.id)
@@ -353,7 +353,7 @@ import XCTest
 
     func testFreshIntakeUsesCurrentProfileByIdentityAndOnlyFallsBackToArchivedPersonWhenMissing() async throws {
         for hasCurrentProfile in [true, false] {
-            var archived = OracleProfile(); archived.name = "陈平"
+            var archived = OracleProfile(); archived.alias = "陈平"
             archived.birthDate = Date(timeIntervalSince1970: 788_918_400)
             archived.birthDateText = "1995-01-01"
             var current = archived
@@ -428,7 +428,7 @@ import XCTest
             "methods": methods.map(\.rawValue), "mandatoryMethods": mandatory.map(\.rawValue), "requiredFields": [],
             "note": "请核对资料。", "understanding": understanding]
         proposal["profileUpdates"] = plannedProfileUpdates
-        if let person { proposal["participantIDs"] = [person.id.uuidString]; proposal["participantNames"] = [person.resolvedName] }
+        if let person { proposal["participantIDs"] = [person.id.uuidString]; proposal["participantNames"] = [person.normalizedAlias] }
         let content = String(decoding: try JSONSerialization.data(withJSONObject: proposal), as: UTF8.self)
         let key = UUID().uuidString
         ExecutionStoreURLProtocol.install(failPlanning ? "__isolated_offline__" : content, for: key)

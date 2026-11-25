@@ -31,7 +31,7 @@ final class AutomaticReadingMethodsTests: XCTestCase {
 
     func testLongCareerCyclesAndCurrentPersonalPhaseUseRelevantCharts() {
         let long = AutomaticReadingMethods.select(question: "未来五年我的事业发展趋势怎么样？",
-                                                  proposed: [.tarot, .xingming], available: available)
+                                                  proposed: [.tarot, .liuyao], available: available)
         XCTAssertEqual(Set(long), [.bazi, .ziwei])
         let annual = AutomaticReadingMethods.select(question: "明年我的工作机会和财运走向如何？", available: available)
         XCTAssertEqual(Set(annual), [.bazi, .ziwei])
@@ -56,28 +56,24 @@ final class AutomaticReadingMethodsTests: XCTestCase {
     }
 
     func testWideCoverageIsAllowedWhenSeveralDistinctQuestionsSupportIt() {
+        let supported: Set<OracleMethod> = [.bazi, .ziwei, .liuyao, .meihua, .qimen, .xiaoliuren, .astrology, .tarot]
+        XCTAssertEqual(available, supported)
+        XCTAssertEqual(Set(PluginRegistry().descriptors.map(\.method)), supported)
         let question = """
         看未来五年事业的方向；也看我目前处在什么人生阶段；
-        这份合作该不该接；近期项目进展如何；什么时候提出方案最合适；
-        分析这个笔名是否合适；我也想看骨重与传统命诗。
+        这份合作该不该接；近期项目进展如何；什么时候提出方案最合适。
         """
         let selected = AutomaticReadingMethods.select(question: question, available: available)
-        XCTAssertEqual(Set(selected), available)
-        XCTAssertEqual(selected.count, available.count)
+        XCTAssertEqual(Set(selected), supported)
+        XCTAssertEqual(selected.count, supported.count)
 
         let overview = AutomaticReadingMethods.select(question: "全面看看我未来五年事业、财务和婚姻的趋势。", available: available)
         XCTAssertEqual(Set(overview), [.bazi, .ziwei])
     }
 
-    func testNamingIsIndependentOfGenericDecisions() {
-        let selected = AutomaticReadingMethods.select(question: "李岚这个名字适合做笔名吗？",
-                                                      proposed: OracleMethod.allCases, available: available)
-        XCTAssertEqual(selected, [.xingming])
-    }
-
     func testUnknownPhrasingRetainsAFiniteValidPlannerProposal() {
         let selected = AutomaticReadingMethods.select(question: "这件事想请你看看。",
-            proposed: [.xingming, .chenggu, .tarot, .tarot, .meihua, .qimen, .liuyao, .astrology],
+            proposed: [.tarot, .tarot, .meihua, .qimen, .liuyao, .astrology],
             available: available.subtracting([.qimen]))
         XCTAssertEqual(selected, [.tarot, .meihua, .liuyao])
         XCTAssertTrue(AutomaticReadingMethods.select(question: "这件事想请你看看。", available: available).isEmpty)

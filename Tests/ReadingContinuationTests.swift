@@ -106,11 +106,8 @@ final class ReadingContinuationTests: XCTestCase {
             ("再用小六壬算一下", [.xiaoliuren]),
             ("用八字看看", [.bazi]),
             ("请用占星排盘分析", [.astrology]),
-            ("姓名五格也算一下", [.xingming]),
-            ("加上姓名学", [.xingming]),
             ("加上塔罗", [.tarot]),
             ("加上塔罗抽牌看看", [.tarot]),
-            ("不要补算八字，加上称骨", [.chenggu]),
             ("加上八字但不要紫微", [.bazi])
         ]
         for (question, expected) in cases {
@@ -121,7 +118,7 @@ final class ReadingContinuationTests: XCTestCase {
     }
 
     func testMentioningExplainingOrRejectingAdditionalMethodsDoesNotCalculateThem() {
-        for question in ["解释八字是什么", "八字和紫微有什么区别", "不要补算八字", "不要补算", "不用再用占星算一下", "不用八字看看", "不要用占星排盘分析", "用六爻解释一下这卦", "用八字排盘的原理是什么", "加上张三的姓名资料", "为什么要补算八字？", "补算八字是什么意思", "我想了解补算紫微的步骤", "再用六爻起一卦", "改用塔罗抽牌看看", "再用TAROT抽三张牌"] {
+        for question in ["解释八字是什么", "八字和紫微有什么区别", "不要补算八字", "不要补算", "不用再用占星算一下", "不用八字看看", "不要用占星排盘分析", "用六爻解释一下这卦", "用八字排盘的原理是什么", "加上张三的出生资料", "为什么要补算八字？", "补算八字是什么意思", "我想了解补算紫微的步骤", "再用六爻起一卦", "改用塔罗抽牌看看", "再用TAROT抽三张牌"] {
             XCTAssertTrue(ReadingContinuationPolicy.requestedAdditionalMethods(in: question).isEmpty, question)
         }
     }
@@ -129,8 +126,8 @@ final class ReadingContinuationTests: XCTestCase {
     func testNaturalCalculationCommandsRecognizeEveryMethod() {
         let names: [(OracleMethod, String)] = [
             (.bazi, "八字"), (.ziwei, "紫微斗数"), (.liuyao, "六爻"), (.meihua, "梅花易数"),
-            (.qimen, "奇门遁甲"), (.xiaoliuren, "小六壬"), (.chenggu, "称骨"),
-            (.xingming, "姓名五格"), (.astrology, "西方占星"), (.tarot, "塔罗牌")
+            (.qimen, "奇门遁甲"), (.xiaoliuren, "小六壬"),
+            (.astrology, "西方占星"), (.tarot, "塔罗牌")
         ]
         XCTAssertEqual(Set(names.map(\.0)), Set(OracleMethod.allCases))
         for (method, name) in names {
@@ -299,8 +296,8 @@ final class ReadingContinuationTests: XCTestCase {
     }
 
     func testParticipantIntentKeepsTheReplacementAndExcludesNegatedNames() {
-        var chen = OracleProfile(); chen.name = "陈平"
-        var li = OracleProfile(); li.name = "李岚"
+        var chen = OracleProfile(); chen.alias = "陈平"
+        var li = OracleProfile(); li.alias = "李岚"
         let directory = [chen, li]
         let replacement = ReadingContinuationPolicy.participantIntent(in: "不看陈平了，换成李岚，看看她的工作", profiles: directory)
         XCTAssertEqual(replacement.names, ["李岚"])
@@ -314,7 +311,7 @@ final class ReadingContinuationTests: XCTestCase {
     }
 
     func testSelfAndOtherRequireAnExplicitJointEvaluationRatherThanAGroupEvent() {
-        var other = OracleProfile(); other.name = "李岚"
+        var other = OracleProfile(); other.alias = "李岚"
         let directory = [other]
         let couple = ReadingContinuationPolicy.participantIntent(in: "我和李岚合不合", profiles: directory)
         XCTAssertEqual(couple.names, ["李岚"])
@@ -326,7 +323,7 @@ final class ReadingContinuationTests: XCTestCase {
     }
 
     func testColloquialFriendshipAndPartnershipRemainGroupReadings() {
-        var other = OracleProfile(); other.name = "李岚"
+        var other = OracleProfile(); other.alias = "李岚"
         XCTAssertTrue(ReadingContinuationPolicy.participantIntent(in: "我们一起用塔罗看看友情", profiles: []).isGroup)
         XCTAssertTrue(ReadingContinuationPolicy.participantIntent(in: "想用塔罗看看我们两人的关系会怎么发展？", profiles: []).isGroup)
         let partner = ReadingContinuationPolicy.participantIntent(in: "那我和李岚适合合伙吗？也只用八字。", profiles: [other])
@@ -347,8 +344,8 @@ final class ReadingContinuationTests: XCTestCase {
 
     func testOnlyExplicitScopeCommandsCanDisplaceAPendingDraw() {
         var saved = reading()
-        var old = OracleProfile(); old.name = "陈平"
-        var other = OracleProfile(); other.name = "李岚"
+        var old = OracleProfile(); old.alias = "陈平"
+        var other = OracleProfile(); other.alias = "李岚"
         saved.input.participants = [old]
         let profiles = [old, other]
         XCTAssertEqual(ReadingContinuationPolicy.scopeChange(question: "李岚最近工作怎么样？", run: saved, profiles: profiles), .inferred)
@@ -366,8 +363,7 @@ final class ReadingContinuationTests: XCTestCase {
         var run = reading()
         run.input.castingDate = ISO8601DateFormatter().date(from: "2026-11-03T04:00:00Z")!
         run.input.numbers = [8, 8, 6]
-        run.input.profile.name = "王明"
-        run.input.profile.familyName = "王"; run.input.profile.givenName = "明"
+        run.input.profile.alias = "王明"
         run.input.profile.sex = "男"
         run.input.profile.birthDate = ISO8601DateFormatter().date(from: "1990-05-17T04:00:00Z")!
         run.input.profile.birthTimeZoneID = "Asia/Shanghai"
@@ -405,28 +401,26 @@ final class ReadingContinuationTests: XCTestCase {
 
     func testUnrelatedProfileChangesKeepResultsAndRefreshParticipantNames() {
         assertInvalidates([]) {
-            $0.profile.name = "新的显示姓名"; $0.profile.displayName = "备注"
+            $0.profile.alias = "新的代称"
             $0.profile.birthPlace = "更新地点文字"; $0.profile.currentPlace = "更新当前地点文字"
             $0.profile.updatedAt = Date()
         }
         let original = completeReading()
-        var candidate = original.input; candidate.profile.name = "新的显示姓名"
+        var candidate = original.input; candidate.profile.alias = "新的代称"
         let reused = ReadingContinuationPolicy.reusableResults(from: original, for: candidate, methods: [.bazi])
-        XCTAssertEqual(reused.first?.participantName, "新的显示姓名")
+        XCTAssertEqual(reused.first?.participantName, "新的代称")
         XCTAssertEqual(original.results.first?.participantName, "王明")
     }
 
     func testBirthEditsInvalidateOnlyMethodsThatUseThoseFields() {
-        assertInvalidates([.xingming]) { $0.profile.familyName = "李" }
-        assertInvalidates([.xingming]) { $0.profile.unknownFields.insert(.givenName) }
-        assertInvalidates([.bazi, .chenggu, .ziwei, .astrology]) { $0.profile.birthDate = $0.profile.birthDate?.addingTimeInterval(86400) }
-        assertInvalidates([.bazi, .chenggu, .ziwei, .astrology]) { $0.profile.birthTimeKnown = false }
-        assertInvalidates([.bazi, .chenggu, .ziwei, .astrology]) { $0.profile.unknownFields.insert(.birthTimeZone) }
+        assertInvalidates([.bazi, .ziwei, .astrology]) { $0.profile.birthDate = $0.profile.birthDate?.addingTimeInterval(86400) }
+        assertInvalidates([.bazi, .ziwei, .astrology]) { $0.profile.birthTimeKnown = false }
+        assertInvalidates([.bazi, .ziwei, .astrology]) { $0.profile.unknownFields.insert(.birthTimeZone) }
         assertInvalidates([.bazi, .ziwei]) { $0.profile.sex = "女" }
-        assertInvalidates([.bazi, .chenggu, .ziwei, .astrology]) { $0.profile.birthLongitude = 120 }
-        assertInvalidates([.bazi, .chenggu, .ziwei, .astrology]) { $0.profile.unknownFields.insert(.birthCoordinates) }
-        assertInvalidates([.bazi, .chenggu, .ziwei]) { $0.profile.unknownFields.insert(.birthPlace) }
-        assertInvalidates([.bazi, .chenggu, .ziwei]) { $0.profile.declaredUnknownFields = [.birthPlace] }
+        assertInvalidates([.bazi, .ziwei, .astrology]) { $0.profile.birthLongitude = 120 }
+        assertInvalidates([.bazi, .ziwei, .astrology]) { $0.profile.unknownFields.insert(.birthCoordinates) }
+        assertInvalidates([.bazi, .ziwei]) { $0.profile.unknownFields.insert(.birthPlace) }
+        assertInvalidates([.bazi, .ziwei]) { $0.profile.declaredUnknownFields = [.birthPlace] }
     }
 
     func testUnknownBirthTimeUsesTheCalendarDayButStillDependsOnBirthCoordinates() {
@@ -437,8 +431,8 @@ final class ReadingContinuationTests: XCTestCase {
             $0.profile.birthDate = $0.profile.birthDate?.addingTimeInterval(3600)
             $0.profile.sex = "女"
         }
-        assertInvalidates([.bazi, .chenggu], from: original) { $0.profile.birthLatitude = 40 }
-        assertInvalidates([.bazi, .chenggu, .astrology], from: original) {
+        assertInvalidates([.bazi], from: original) { $0.profile.birthLatitude = 40 }
+        assertInvalidates([.bazi, .astrology], from: original) {
             $0.profile.birthDate = $0.profile.birthDate?.addingTimeInterval(86400)
         }
     }
@@ -509,10 +503,10 @@ final class ReadingContinuationTests: XCTestCase {
     func testReuseIsPerParticipantAndCannotTransferChartsToANewUUID() {
         var original = completeReading()
         let first = original.input.profile
-        var second = first; second.id = UUID(); second.name = "李四"
+        var second = first; second.id = UUID(); second.alias = "李四"
         original.input.participants = [first, second]
         var secondResult = OracleResult(method: .bazi, headline: "李四的盘", rows: [])
-        secondResult.participantID = second.id; secondResult.participantName = second.resolvedName
+        secondResult.participantID = second.id; secondResult.participantName = second.normalizedAlias
         original.results.append(secondResult)
         var candidate = original.input
         candidate.participants?[0].birthDate = first.birthDate?.addingTimeInterval(86400)

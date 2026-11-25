@@ -20,11 +20,11 @@ final class DataLibraryUITests: XCTestCase {
         capture("liuyao-default-coins-mode", in: app)
 
         returnToMethodDirectory(in: app)
-        openMethod("xingming", in: app)
+        openMethod("bazi", in: app)
         XCTAssertTrue(app.staticTexts["所需资料"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "meihuaMode-")).count, 0)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "liuyaoMode-")).count, 0)
-        capture("casting-preferences-absent-from-name-method", in: app)
+        capture("casting-preferences-absent-from-bazi", in: app)
     }
 
     @MainActor func testCastingModeChoicesPersistAcrossApplicationRestart() {
@@ -98,11 +98,9 @@ final class DataLibraryUITests: XCTestCase {
         XCTAssertTrue(add.isHittable); add.tap()
         let editor = app.scrollViews["profileEditorScroll"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        let surname = editor.textFields["profileSurname"]
-        let givenName = editor.textFields["profileGivenName"]
-        XCTAssertTrue(surname.waitForExistence(timeout: 5))
-        surname.tap(); surname.typeText("李")
-        givenName.tap(); givenName.typeText("岚\n")
+        let newAlias = editor.textFields["profileAlias"]
+        XCTAssertTrue(newAlias.waitForExistence(timeout: 5))
+        newAlias.tap(); newAlias.typeText("李岚\n")
         let save = editor.buttons["confirmIntake"]
         for _ in 0..<8 where !save.isHittable { editor.swipeUp() }
         XCTAssertTrue(save.isHittable); save.tap()
@@ -144,8 +142,7 @@ final class DataLibraryUITests: XCTestCase {
         app.buttons[remainingID].tap()
         let alias = app.textFields["profileAlias"]
         XCTAssertTrue(alias.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.textFields["profileSurname"].value as? String, "李")
-        XCTAssertEqual(app.textFields["profileGivenName"].value as? String, "岚")
+        XCTAssertEqual(alias.value as? String, "李岚")
         XCTAssertTrue(alias.isEnabled)
         app.buttons["稍后填写"].tap()
         XCTAssertTrue(alias.waitForNonExistence(timeout: 5))

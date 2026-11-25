@@ -4,8 +4,8 @@ import XCTest
 final class ExplicitMethodSafetyTests: XCTestCase {
     func testNaturalMethodCommandsRecognizeShortVerbsAndSupplementModifiers() {
         let names: [(OracleMethod, String)] = [(.bazi, "八字"), (.ziwei, "紫微斗数"), (.liuyao, "六爻"),
-            (.meihua, "梅花易数"), (.qimen, "奇门遁甲"), (.xiaoliuren, "小六壬"), (.chenggu, "称骨"),
-            (.xingming, "姓名五格"), (.astrology, "西方占星"), (.tarot, "塔罗")]
+            (.meihua, "梅花易数"), (.qimen, "奇门遁甲"), (.xiaoliuren, "小六壬"),
+            (.astrology, "西方占星"), (.tarot, "塔罗")]
         for (method, name) in names {
             for verb in ["推算", "看", "补充分析"] {
                 let question = "请用\(name)\(verb)这次安排。"

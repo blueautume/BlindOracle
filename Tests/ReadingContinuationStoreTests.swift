@@ -18,7 +18,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
     }
 
     private func fixture(_ method: OracleMethod) async throws -> OracleRun {
-        var person = OracleProfile(); person.name = "陈平"; person.currentTimeZoneID = "Asia/Shanghai"
+        var person = OracleProfile(); person.alias = "陈平"; person.currentTimeZoneID = "Asia/Shanghai"
         person.currentPlace = "上海市黄浦区"
         person.currentLatitude = 31.2304; person.currentLongitude = 121.4737
         let question = "这次出行如何安排？"
@@ -49,7 +49,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
     }
 
     private func personalFixture() async throws -> OracleRun {
-        let merged = ProfileDirectory.applying([ProfileUpdate(name: "陈平", sex: "男", birthDate: "1992-06-15",
+        let merged = ProfileDirectory.applying([ProfileUpdate(alias: "陈平", sex: "男", birthDate: "1992-06-15",
             birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai", birthPlace: "上海",
             birthLatitude: 31.2304, birthLongitude: 121.4737)], to: [])
         var person = try XCTUnwrap(merged.profiles.first)
@@ -59,11 +59,11 @@ final class ReadingContinuationStoreTests: XCTestCase {
         let question = "陈平接下来工作如何安排？"
         var plan = OraclePlan(intent: "工作安排", subject: "本人", methods: [.bazi, .xiaoliuren],
             requiredFields: [.birthDate, .birthTimeZone], note: "", question: question)
-        plan.participantIDs = [person.id]; plan.participantNames = [person.resolvedName]
+        plan.participantIDs = [person.id]; plan.participantNames = [person.normalizedAlias]
         let input = OracleInput(question: question, profile: person, castingDate: Date(timeIntervalSince1970: 1_730_000_000),
             seed: 73, subject: "本人", participants: [person])
         var bazi = try await BaziPlugin().calculate(input)
-        bazi.participantID = person.id; bazi.participantName = person.resolvedName
+        bazi.participantID = person.id; bazi.participantName = person.normalizedAlias
         let immediate = try await XiaoliurenPlugin().calculate(input)
         XCTAssertTrue([OracleResultStatus.complete, .partial].contains(bazi.status))
         XCTAssertTrue([OracleResultStatus.complete, .partial].contains(immediate.status))
@@ -101,15 +101,14 @@ final class ReadingContinuationStoreTests: XCTestCase {
 
     private var methodActivationCases: [(OracleMethod, String)] {
         [(.bazi, "八字"), (.ziwei, "紫微斗数"), (.liuyao, "六爻"), (.meihua, "梅花易数"),
-         (.qimen, "奇门遁甲"), (.xiaoliuren, "小六壬"), (.chenggu, "称骨"),
-         (.xingming, "姓名五格"), (.astrology, "西方占星"), (.tarot, "塔罗牌")]
+         (.qimen, "奇门遁甲"), (.xiaoliuren, "小六壬"),
+         (.astrology, "西方占星"), (.tarot, "塔罗牌")]
     }
 
     private func activationProfile() throws -> OracleProfile {
-        var person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "陈平", sex: "男",
+        var person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "陈平", sex: "男",
             birthDate: "1992-06-15", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai", birthPlace: "上海",
             birthLatitude: 31.2304, birthLongitude: 121.4737)], to: []).profiles.first)
-        person.familyName = "陈"; person.givenName = "平"
         person.currentTimeZoneID = "Asia/Shanghai"
         person.currentPlace = "上海市黄浦区"
         person.currentLatitude = 31.2304; person.currentLongitude = 121.4737
@@ -266,7 +265,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
         try await waitUntilIdle(store)
         let oldForm = store.intakeSessionID
         let question = try XCTUnwrap(store.pendingPlan?.question)
-        let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "周文", sex: "女", birthDate: "1994-06-12",
+        let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "周文", sex: "女", birthDate: "1994-06-12",
             birthTime: "09:20", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
         store.saveIntakeDraft(profiles: [person], numbers: [], sessionID: oldForm)
         store.send("换成紫微")
@@ -279,7 +278,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
         XCTAssertNotEqual(store.intakeSessionID, oldForm)
         XCTAssertFalse(store.confirmGroupIntake(profiles: [person], numbers: [], sessionID: oldForm))
 
-        var newPerson = OracleProfile(); newPerson.name = "王安"
+        var newPerson = OracleProfile(); newPerson.alias = "王安"
         store.saveProfile(newPerson)
         store.send("改用塔罗看王安")
         try await waitUntilIdle(store)
@@ -290,8 +289,8 @@ final class ReadingContinuationStoreTests: XCTestCase {
 
     @MainActor func testAddingTarotToAPendingFormKeepsItsMethodsUntilThePersonChanges() async throws {
         let store = OracleStore(vault: try temporaryVault(), bootstrapCredential: false)
-        var chen = OracleProfile(); chen.name = "陈平"
-        var li = OracleProfile(); li.name = "李岚"
+        var chen = OracleProfile(); chen.alias = "陈平"
+        var li = OracleProfile(); li.alias = "李岚"
         store.saveProfile(chen); store.saveProfile(li)
         store.send("只用八字看看陈平今年的工作")
         try await waitUntilIdle(store)
@@ -316,7 +315,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
         let originalData = try snapshot(original)
         let store = try restoredStore(run: original, vault: temporaryVault())
         let own = original.input.profile
-        let other = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "李岚", sex: "女", birthDate: "1995-03-11",
+        let other = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "李岚", sex: "女", birthDate: "1995-03-11",
             birthTime: "14:00", birthTimeZoneID: "Asia/Shanghai", birthPlace: "北京",
             birthLatitude: 39.9, birthLongitude: 116.4)], to: []).profiles.first)
         store.saveProfile(own); store.saveProfile(other); store.selfProfileID = own.id
@@ -347,7 +346,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
         let original = try await personalFixture()
         let store = OracleStore(vault: try temporaryVault(), bootstrapCredential: false)
         let other = original.input.profile
-        let own = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "李岚", birthDate: "1995-03-11")], to: []).profiles.first)
+        let own = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "李岚", birthDate: "1995-03-11")], to: []).profiles.first)
         store.saveProfile(own); store.saveProfile(other); store.selfProfileID = own.id
         store.send("只用八字看看陈平的工作怎么样？我的生日是1990年1月2日。")
         try await waitUntilIdle(store)
@@ -391,23 +390,18 @@ final class ReadingContinuationStoreTests: XCTestCase {
         XCTAssertEqual(store.runs.count, 2)
     }
 
-    @MainActor func testMovingBudgetAndPenNameRouteToIndependentMethods() async throws {
+    @MainActor func testMovingAndBudgetRouteToIndependentMethods() async throws {
         let store = OracleStore(vault: try temporaryVault(), bootstrapCredential: false)
         let scenarios: [(String, OracleMethod)] = [
             ("只用奇门看看下个月搬家怎么安排交接。", .qimen),
-            ("换个问题，只用梅花易数看看我该先核对哪笔日常开销。", .meihua),
-            ("周文这个名字当笔名怎么样？只用姓名五格。", .xingming)
+            ("换个问题，只用梅花易数看看我该先核对哪笔日常开销。", .meihua)
         ]
-        let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "周文", familyName: "周", givenName: "文")], to: []).profiles.first)
-        store.saveProfile(person)
         for (question, method) in scenarios {
             store.send(question)
             try await waitUntilIdle(store)
             XCTAssertEqual(store.pendingPlan?.methods, [method])
             XCTAssertNil(store.pendingPlan?.baseRunID)
-            let people = method == .xingming ? store.intakeParticipants : []
-            if method == .xingming { XCTAssertEqual(people.map(\.id), [person.id]) }
-            XCTAssertTrue(store.confirmGroupIntake(profiles: people, numbers: [], castingProfile: castingSite()))
+            XCTAssertTrue(store.confirmGroupIntake(profiles: [], numbers: [], castingProfile: castingSite()))
             try await waitUntilIdle(store)
             XCTAssertEqual(store.latestRun?.results.map(\.method), [method])
         }
@@ -600,7 +594,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
         var original = try await fixture(.liuyao)
         original.input.participants = [original.input.profile]
         original.plan.participantIDs = [original.input.profile.id]
-        original.plan.participantNames = [original.input.profile.resolvedName]
+        original.plan.participantNames = [original.input.profile.normalizedAlias]
         let store = try restoredStore(run: original, vault: temporaryVault())
         store.saveProfile(original.input.profile)
         store.send("陈平出生时间为09:30，重新起卦")
@@ -623,15 +617,15 @@ final class ReadingContinuationStoreTests: XCTestCase {
     @MainActor func testExplicitProfileCorrectionIsSavedWithoutChangingTheExistingReadingSnapshot() async throws {
         let original = try await fixture(.liuyao)
         let store = try restoredStore(run: original, vault: temporaryVault())
-        let saved = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "陈平", birthDate: "1992-06-15", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
+        let saved = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "陈平", birthDate: "1992-06-15", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
         XCTAssertTrue(store.saveProfile(saved, creating: true))
         store.send("陈平的出生时间改成09:30，先不算")
         try await waitUntilIdle(store)
-        XCTAssertEqual(store.profiles.first { $0.resolvedName == "陈平" }?.birthTimeText, "08:30")
+        XCTAssertEqual(store.profiles.first { $0.normalizedAlias == "陈平" }?.birthTimeText, "08:30")
         let formProfile = try XCTUnwrap(store.intakeParticipants.first)
         let changed = ProfileDirectory.applying([ProfileUpdate(id: formProfile.id, birthTime: "09:30")], to: [formProfile])
         XCTAssertTrue(store.confirmGroupIntake(profiles: changed.profiles, numbers: [], editedFields: [formProfile.id: [.birthTime]]))
-        XCTAssertEqual(store.profiles.first { $0.resolvedName == "陈平" }?.birthTimeText, "09:30")
+        XCTAssertEqual(store.profiles.first { $0.normalizedAlias == "陈平" }?.birthTimeText, "09:30")
         XCTAssertNil(store.pendingInteraction)
         XCTAssertEqual(try snapshot(store.runs[0].input), try snapshot(original.input))
         XCTAssertEqual(store.runs.map(\.id), [original.id])
@@ -899,7 +893,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
 
     @MainActor func testPersonalMethodRetryRequestsOpenIntakeWhenRequiredDetailsAreMissing() async throws {
         for (method, name) in methodActivationCases where method.usesPersonalProfile {
-            var person = OracleProfile(); person.name = "陈平"
+            var person = OracleProfile(); person.alias = "陈平"
             let original = try await eventFixture(person: person)
             let originalData = try snapshot(original)
             let store = try restoredStore(run: original, vault: temporaryVault())
@@ -916,8 +910,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
             let report = try XCTUnwrap(store.intakePreparationReport(for: store.intakeParticipants), question)
             let assessment = try XCTUnwrap(report.assessments.first { $0.method == method }, question)
             XCTAssertFalse(assessment.canExecute, question)
-            let expectedMissing: OracleField = method == .xingming ? .surname : .birthDate
-            XCTAssertTrue(assessment.blocking.contains { $0.field == expectedMissing }, question)
+            XCTAssertTrue(assessment.blocking.contains { $0.field == .birthDate }, question)
             XCTAssertEqual(try snapshot(store.runs[0]), originalData, question)
         }
     }
@@ -958,7 +951,7 @@ final class ReadingContinuationStoreTests: XCTestCase {
         var original = try await fixture(.liuyao)
         original.input.participants = [original.input.profile]
         original.plan.participantIDs = [original.input.profile.id]
-        original.plan.participantNames = [original.input.profile.resolvedName]
+        original.plan.participantNames = [original.input.profile.normalizedAlias]
         let originalData = try snapshot(original)
         let store = try restoredStore(run: original, vault: temporaryVault())
         store.saveProfile(original.input.profile)

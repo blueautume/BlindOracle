@@ -12,10 +12,7 @@ enum AutomaticReadingMethods {
         }
         if needs.isEmpty {
             // If the local wording is unfamiliar, keep a small model proposal.
-            // Name grids and bone weight need their own specific question.
-            return Array(proposedOrder.keys.filter {
-                available.contains($0) && $0 != .xingming && $0 != .chenggu
-            }.sorted { proposedOrder[$0, default: 0] < proposedOrder[$1, default: 0] }.prefix(3))
+            return Array(proposedOrder.keys.filter(available.contains).sorted { proposedOrder[$0, default: 0] < proposedOrder[$1, default: 0] }.prefix(3))
         }
 
         let fits = needs.map(\.methodFits)
@@ -52,7 +49,7 @@ enum AutomaticReadingMethods {
     /// questions. Scores 5 and 6 denote a direct fit; 4 denotes a fallback.
     private enum Need: Hashable {
         case decision, progress, actionTiming, workingRelationship, personalRelationship
-        case longCycle, currentStage, selfReflection, name, traditionalVerse
+        case longCycle, currentStage, selfReflection
 
         var methodFits: [OracleMethod: Int] {
             switch self {
@@ -64,8 +61,6 @@ enum AutomaticReadingMethods {
             case .longCycle: [.bazi: 6, .ziwei: 6, .astrology: 4]
             case .currentStage: [.astrology: 6, .bazi: 5, .ziwei: 4]
             case .selfReflection: [.tarot: 6, .bazi: 5, .astrology: 4]
-            case .name: [.xingming: 6]
-            case .traditionalVerse: [.chenggu: 6]
             }
         }
     }
@@ -94,11 +89,6 @@ enum AutomaticReadingMethods {
 
     private static func classify(_ clause: String) -> Set<Need> {
         var result = Set<Need>()
-        let name = matches(#"改名|取名|起名|名字(?:结构|寓意|吉凶|好吗|好不好|怎么样|适合)|(?:名字|姓名|笔名|藝名|艺名).{0,14}(?:分析|寓意|解析|五格|笔画|合适|适合|好不好|怎么选)|(?:这个|這個|这些|這些)字.{0,10}(?:名字|笔名|藝名|艺名)|\b(?:name analysis|name meaning|choose a name|pen name|stage name|check my name)\b"#, in: clause)
-        let traditional = matches(#"骨重|称骨诗|稱骨詩|命重几两|命重幾兩|传统命诗|傳統命詩|\b(?:bone weight|traditional fortune verse)\b"#, in: clause)
-        if name { result.insert(.name) }
-        if traditional { result.insert(.traditionalVerse) }
-
         let longHorizon = matches(#"未来(?:的)?(?:几年|幾年|[一二两兩三四五六七八九十百0-9]+年)|接下来(?:的)?(?:几年|幾年|[两兩三四五六七八九十0-9]+年)|往后(?:的)?(?:几年|幾年|[两兩三四五六七八九十0-9]+年)|长期|長期|中长期|中長期|人生阶段|人生階段|十年|未来半年|未来一年|今明两年|今年和明年|今年|明年|\b(?:long[- ]term|over the next (?:few|several|[0-9]+|two|three|five|ten) years|next year|this year|decade)\b"#, in: clause)
         let nearHorizon = matches(#"最近|近期|近来|近來|这阵子|這陣子|这段时间|這段時間|现在|現在|目前|眼下|当下|當下|本周|这周|這周|下周|下週|未来.{0,3}周|接下来.{0,3}周|几周|幾週|两周|兩週|本月|下个月|下個月|这几天|這幾天|明天|后天|後天|今天|这次|這次|\b(?:right now|today|tomorrow|this (?:week|month)|next (?:week|month)|near[- ]term|recent(?:ly)?|currently|the next \w+ weeks)\b"#, in: clause)
         let lifeTopic = matches(#"事业|事業|职场|職場|职业|職業|工作|感情|恋爱|戀愛|婚姻|财务|財務|财运|財運|收入|学业|學業|运势|運勢|人生|个人发展|個人發展|\b(?:career|work|financ(?:e|es|ial)|relationship|marriage|life|studies)\b"#, in: clause)
@@ -111,10 +101,8 @@ enum AutomaticReadingMethods {
         if currentStage && !result.contains(.longCycle) { result.insert(.currentStage) }
         if reflection { result.insert(.selfReflection) }
 
-        // A name choice belongs to naming and a life-cycle trend belongs to
-        // personal methods. Separate concrete decision clauses still add their
-        // own methods through readingNeeds.
-        if name || traditional || result.contains(.longCycle) { return result }
+        // Separate decision clauses still contribute their own methods.
+        if result.contains(.longCycle) { return result }
 
         let decision = matches(#"该不该|該不該|要不要|应不应该|應不應該|(?:是否|是不是)(?:该|該|要|应该|應該|适合|適合|值得)|适不适合|適不適合|值不值得|做不做|接不接|去不去|留不留|辞不辞|辭不辭|(?:进|進)(?:一步)?还是(?:该|該)?(?:守|稳|穩|退)|(?:待|留|接|换|換|转|轉|守|辞|辭|进|進).{0,16}(?:还是|還是).{0,12}(?:待|留|接|换|換|转|轉|守|辞|辭|进|進|别|別|先|稳|穩|退|等|继续|繼續)|(?:该|該|应该|應該|要).{0,12}(?:还是|還是)|怎么选|怎麼選|如何选择|如何選擇|\b(?:(?:should|do) (?:i|we)|what should (?:i|we) do|which option|how (?:do|should) (?:i|we) decide)\b"#, in: clause)
         let timing = matches(#"(?:什么时候|什麼時候|何时|何時|哪(?:天|个时间|個時間|个时机|個時機)|哪个时间段|哪個時間段).{0,12}(?:最适合|最適合|合适|合適|行动|行動|推进|推進|出发|出發|提出|联系|聯繫|谈|談|投递|投遞|决定|決定)|择时|擇時|行动节奏|行動節奏|(?:合适|合適|合宜|最佳)(?:的)?(?:时机|時機|时间|時間)|\b(?:when should (?:i|we)|best time to|right time to|timing of)\b"#, in: clause)

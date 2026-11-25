@@ -5,9 +5,7 @@ import Foundation
 /// Dates/times are local calendar text, not inferred UTC instants.
 struct ProfileUpdate: Codable, Equatable, Sendable {
     var id: UUID? = nil
-    var name: String? = nil
-    var familyName: String? = nil
-    var givenName: String? = nil
+    var alias: String? = nil
     var sex: String? = nil
     var birthDate: String? = nil
     var birthTime: String? = nil
@@ -17,6 +15,32 @@ struct ProfileUpdate: Codable, Equatable, Sendable {
     var birthLatitude: Double? = nil
     var birthLongitude: Double? = nil
     var unknownFields: [OracleField]? = nil
+}
+
+extension ProfileUpdate {
+    private enum CodingKeys: String, CodingKey {
+        case id, alias, sex, birthDate, birthTime, birthTimeKnown, birthTimeZoneID, birthPlace
+        case birthLatitude, birthLongitude, unknownFields
+    }
+
+    private enum LegacyKey: String, CodingKey { case name }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id)
+        alias = try values.decodeIfPresent(String.self, forKey: .alias)
+            ?? decoder.container(keyedBy: LegacyKey.self).decodeIfPresent(String.self, forKey: .name)
+        sex = try values.decodeIfPresent(String.self, forKey: .sex)
+        birthDate = try values.decodeIfPresent(String.self, forKey: .birthDate)
+        birthTime = try values.decodeIfPresent(String.self, forKey: .birthTime)
+        birthTimeKnown = try values.decodeIfPresent(Bool.self, forKey: .birthTimeKnown)
+        birthTimeZoneID = try values.decodeIfPresent(String.self, forKey: .birthTimeZoneID)
+        birthPlace = try values.decodeIfPresent(String.self, forKey: .birthPlace)
+        birthLatitude = try values.decodeIfPresent(Double.self, forKey: .birthLatitude)
+        birthLongitude = try values.decodeIfPresent(Double.self, forKey: .birthLongitude)
+        unknownFields = try values.decodeIfPresent([String].self, forKey: .unknownFields)?
+            .compactMap(OracleField.init(rawValue:))
+    }
 }
 
 struct ProfileDirectoryIssue: Codable, Equatable, Sendable {
@@ -69,18 +93,12 @@ enum ProfileDirectory {
             applyFields(patch, to: &result, issues: &issues)
             guard issues.isEmpty else { return nil }
         }
-        if editable.contains(.name) { result.alias = submitted.alias }
-        if editable.contains(.surname) { result.familyName = submitted.familyName }
-        if editable.contains(.givenName) { result.givenName = submitted.givenName }
-        let editsLegalName = editable.contains(.surname) || editable.contains(.givenName)
-        if editsLegalName {
-            result.name = result.fullName.isEmpty ? nil : result.fullName
-            result.displayName = result.fullName
-            result.isAnonymousRecord = result.resolvedName.isEmpty ? true : nil
+        if editable.contains(.alias) {
+            result.alias = submitted.alias
+            result.isAnonymousRecord = result.normalizedAlias.isEmpty ? true : nil
         }
         if editable.contains(.gender) { result.sex = submitted.sex }
-        var directFields = editable.subtracting(clock).subtracting([.name])
-        if editsLegalName { directFields.insert(.name) }
+        var directFields = editable.subtracting(clock)
         if editable.contains(.birthPlace) {
             result.birthPlace = submitted.birthPlace
             result.birthDistrictCode = submitted.birthDistrictCode
@@ -103,10 +121,6 @@ enum ProfileDirectory {
             var declared = result.declaredUnknownFields ?? saved.unknownFields
             declared.subtract(directFields)
             declared.formUnion((submitted.declaredUnknownFields ?? submitted.unknownFields).intersection(directFields))
-            if editsLegalName {
-                if result.fullName.isEmpty { result.unknownFields.insert(.name); declared.insert(.name) }
-                else { result.unknownFields.remove(.name); declared.remove(.name) }
-            }
             result.declaredUnknownFields = declared
         }
         if result != saved { result.updatedAt = Date() }
@@ -143,9 +157,7 @@ enum ProfileDirectory {
             !declared.contains(field) && (missing || draft.unknownFields.contains(field))
                 && !saved.unknownFields.contains(field) && saved.declaredUnknownFields?.contains(field) != true
         }
-        if canRestore(.name, missing: draft.resolvedName.isEmpty), !saved.resolvedName.isEmpty { patch.name = saved.resolvedName }
-        if canRestore(.surname, missing: draft.familyName.isEmpty), !saved.familyName.isEmpty { patch.familyName = saved.familyName }
-        if canRestore(.givenName, missing: draft.givenName.isEmpty), !saved.givenName.isEmpty { patch.givenName = saved.givenName }
+        if canRestore(.alias, missing: draft.normalizedAlias.isEmpty), let alias = saved.alias { patch.alias = alias }
         if canRestore(.birthDate, missing: draft.birthDate == nil), let date = saved.birthDate {
             patch.birthDate = saved.birthDateText ?? format(date, zone: saved.birthTimeZoneID, pattern: "yyyy-MM-dd")
         }
@@ -177,7 +189,6 @@ enum ProfileDirectory {
             patch.birthLatitude = latitude; patch.birthLongitude = longitude
         }
         var value = draft
-        value.alias = draft.alias ?? saved.alias
         value.isAnonymousRecord = draft.isAnonymousRecord ?? saved.isAnonymousRecord
         if patch != ProfileUpdate(id: draft.id) {
             value = applying([patch], to: [value]).profiles.first ?? value
@@ -189,30 +200,30 @@ enum ProfileDirectory {
     static func applying(_ updates: [ProfileUpdate], to profiles: [OracleProfile]) -> ProfileMergeResult {
         var result = ProfileMergeResult(profiles: profiles, appliedIDs: [], issues: [])
         for update in updates.prefix(20) {
-            let suppliedName = normalizedName(update.name)
+            let suppliedAlias = normalizedAlias(update.alias)
             let index: Int
             if let id = update.id {
                 guard let found = result.profiles.firstIndex(where: { $0.id == id }) else {
-                    result.issues.append(.init(kind: .unknownID, name: suppliedName, message: L10n.text("没有找到这个档案编号，未自动新建或覆盖。", "No profile matches this ID.")))
+                    result.issues.append(.init(kind: .unknownID, name: suppliedAlias, message: L10n.text("没有找到这个档案编号，未自动新建或覆盖。", "No profile matches this ID.")))
                     continue
                 }
                 index = found
             } else {
-                guard let suppliedName else {
-                    result.issues.append(.init(kind: .missingName, name: nil, message: L10n.text("请明确这份资料对应的姓名，未自动存入任何人的档案。", "Provide a name before saving these details to a profile.")))
+                guard let suppliedAlias else {
+                    result.issues.append(.init(kind: .missingName, name: nil, message: L10n.text("请选择要补充的档案，或提供一个代称。", "Choose a profile to update or provide a nickname.")))
                     continue
                 }
-                let matches = result.profiles.indices.filter { normalizedName(result.profiles[$0].resolvedName) == suppliedName }
+                let matches = result.profiles.indices.filter { normalizedAlias(result.profiles[$0].normalizedAlias) == suppliedAlias }
                 guard matches.count <= 1 else {
-                    result.issues.append(.init(kind: .ambiguousName, name: suppliedName,
-                        message: L10n.text("有多位同名的\(suppliedName)，请先确认要补充哪一份档案。", "Several people are named \(suppliedName). Choose which profile to update."),
+                    result.issues.append(.init(kind: .ambiguousName, name: suppliedAlias,
+                        message: L10n.text("多份档案使用代称\(suppliedAlias)，请先选择要补充的档案。", "Several profiles use the nickname \(suppliedAlias). Choose which one to update."),
                         candidateIDs: matches.map { result.profiles[$0].id }))
                     continue
                 }
                 if let found = matches.first { index = found }
                 else {
                     var profile = OracleProfile()
-                    profile.name = suppliedName
+                    profile.alias = suppliedAlias
                     profile.sex = "未提供"
                     profile.birthTimeKnown = false
                     // UTC is a storage anchor until the user supplies a zone.
@@ -225,15 +236,6 @@ enum ProfileDirectory {
             }
 
             var profile = result.profiles[index]
-            if let suppliedName {
-                if let oldName = normalizedName(profile.resolvedName), oldName != suppliedName {
-                    profile.familyName = ""; profile.givenName = ""
-                    profile.unknownFields.formUnion([.surname, .givenName])
-                }
-                profile.name = suppliedName
-                profile.unknownFields.remove(.name)
-                profile.declaredUnknownFields?.remove(.name)
-            }
             applyFields(update, to: &profile, issues: &result.issues)
             profile.updatedAt = Date()
             result.profiles[index] = profile
@@ -242,20 +244,20 @@ enum ProfileDirectory {
         return result
     }
 
-    /// Resolves only explicit names. A duplicate name is never resolved by array
+    /// Resolves only explicit nicknames. A duplicate nickname is never resolved by array
     /// order, recency, sex, relationship words or an assumed "self" profile.
     static func resolve(names: [String], in profiles: [OracleProfile]) -> ProfileResolution {
         var result = ProfileResolution(ids: [], issues: [])
         var seen = Set<String>()
         for raw in names {
-            guard let name = normalizedName(raw), seen.insert(name).inserted else { continue }
-            let matches = profiles.filter { normalizedName($0.resolvedName) == name }
+            guard let name = normalizedAlias(raw), seen.insert(name).inserted else { continue }
+            let matches = profiles.filter { normalizedAlias($0.normalizedAlias) == name || $0.anonymousCode == name }
             if matches.count == 1, let profile = matches.first { result.ids.append(profile.id) }
             else if matches.count > 1 {
                 result.issues.append(.init(kind: .ambiguousName, name: name,
-                    message: L10n.text("有多位同名的\(name)，请先确认参与的是哪一位。", "Several people are named \(name). Choose the participant’s profile."), candidateIDs: matches.map(\.id)))
+                    message: L10n.text("多份档案使用代称\(name)，请先确认参与的是哪一位。", "Several profiles use the nickname \(name). Choose the participant’s profile."), candidateIDs: matches.map(\.id)))
             } else {
-                result.issues.append(.init(kind: .missingName, name: name, message: L10n.text("还没有\(name)的档案，请先提供其姓名与所需资料。", "There’s no profile for \(name) yet. Enter the name and required details.")))
+                result.issues.append(.init(kind: .missingName, name: name, message: L10n.text("还没有\(name)的档案，可在问事表中添加。", "There’s no profile for \(name) yet. Add one in the reading form.")))
             }
         }
         return result
@@ -264,7 +266,7 @@ enum ProfileDirectory {
     /// Uses the same name boundaries as profile extraction. A saved 李四 is
     /// not selected merely because the question mentions 李四海.
     static func referencedNames(in text: String, profiles: [OracleProfile]) -> [String] {
-        let knownNames = Set(profiles.compactMap { normalizedName($0.resolvedName) })
+        let knownNames = Set(profiles.compactMap { normalizedAlias($0.normalizedAlias) })
         var seen = Set<String>()
         return nameAnchors(in: text, profiles: profiles, routing: true).compactMap { anchor in
             guard knownNames.contains(anchor.name), seen.insert(anchor.name).inserted else { return nil }
@@ -276,7 +278,7 @@ enum ProfileDirectory {
 
     /// A name mentioned while excluding or replacing somebody is not a target.
     static func participantReferences(in text: String, profiles: [OracleProfile]) -> (included: [String], excluded: [String]) {
-        let knownNames = Set(profiles.compactMap { normalizedName($0.resolvedName) })
+        let knownNames = Set(profiles.compactMap { normalizedAlias($0.normalizedAlias) })
         let source = text as NSString
         let boundaries = CharacterSet(charactersIn: "，,；;。！？!?\n\r")
         var order: [String] = []
@@ -306,15 +308,15 @@ enum ProfileDirectory {
     /// A planner can propose a new name. Require the exact literal as a
     /// positive question target before turning it into a saved participant.
     static func isAffirmativeParticipantReference(_ rawName: String, in text: String, profiles: [OracleProfile]) -> Bool {
-        guard let name = normalizedName(rawName), isPlausibleName(name) else { return false }
+        guard let name = normalizedAlias(rawName), isPlausibleAlias(name) else { return false }
         var candidates = profiles
-        if !candidates.contains(where: { normalizedName($0.resolvedName) == name }) {
-            var temporary = OracleProfile(); temporary.name = name
+        if !candidates.contains(where: { normalizedAlias($0.normalizedAlias) == name }) {
+            var temporary = OracleProfile(); temporary.alias = name
             candidates.append(temporary)
         }
         let asks = matchesPattern(#"[？?]|(?:想问|想看|看看|呢|怎么样|如何|怎样|合不合|能不能|会不会)"#, in: text)
         let targetPrefix = #"(?:看看|看一下|看|替|给|问一下|问|算一下|算|换成|改看|改问|改算)(?:我(?:的)?(?:朋友|同事|同学|对象|伴侣|家人|爸爸|妈妈))?\s*$"#
-        let targetSuffix = #"^\s*(?:的)?(?:工作|事业|感情|运势|财运|婚姻|学业|关系|合作|合不合|相处|呢|最近|下周|这周|今年|明年|怎么样|如何|这个名字|这个笔名|当笔名|作为笔名)"#
+        let targetSuffix = #"^\s*(?:的)?(?:工作|事业|感情|运势|财运|婚姻|学业|关系|合作|合不合|相处|呢|最近|下周|这周|今年|明年|怎么样|如何)"#
         let boundaries = CharacterSet(charactersIn: "，,；;。！？!?\n\r")
         return text.components(separatedBy: boundaries).contains { clause in
             guard participantReferences(in: clause, profiles: candidates).included.contains(name) else { return false }
@@ -355,12 +357,12 @@ enum ProfileDirectory {
                 segment = String(preceding[..<(uncertain ? clauseStart : preceding.endIndex)])
             }
             if speaker != anchor.name,
-               let selfFacts = segment.range(of: #"(?:^|[，,；;。.!\n\r])\s*(?:and\s+)?(?:(?:我(?:自己)?(?:的)?|本人(?:的)?)\s*(?:出生|生日|性别|时区|姓氏|名字|(?:不(?:知道|清楚|确定|记得)|记不清|忘了).{0,8}(?:几点(?:出生|生)|出生.{0,3}(?:时间|时辰)))|my\s+(?:birth(?:day| date| time|place)?|date of birth|time of birth|sex|gender|time zone|surname|given name)|i was born|i(?: am|['’]m)\s+(?:male|female)\b)"#, options: [.regularExpression, .caseInsensitive]) {
+               let selfFacts = segment.range(of: #"(?:^|[，,；;。.!\n\r])\s*(?:and\s+)?(?:(?:我(?:自己)?(?:的)?|本人(?:的)?)\s*(?:出生|生日|性别|时区|(?:不(?:知道|清楚|确定|记得)|记不清|忘了).{0,8}(?:几点(?:出生|生)|出生.{0,3}(?:时间|时辰)))|my\s+(?:birth(?:day| date| time|place)?|date of birth|time of birth|sex|gender|time zone)|i was born|i(?: am|['’]m)\s+(?:male|female)\b)"#, options: [.regularExpression, .caseInsensitive]) {
                 segment = String(segment[..<selfFacts.lowerBound])
             }
             var patch = parseFields(in: segment)
-            patch.name = anchor.name
-            let matches = profiles.filter { normalizedName($0.resolvedName) == anchor.name }
+            patch.alias = anchor.name
+            let matches = profiles.filter { normalizedAlias($0.normalizedAlias) == anchor.name }
             if matches.count == 1 { patch.id = matches.first?.id }
             if anchor.explicitName || hasFacts(patch) { updates.append(patch) }
         }
@@ -368,7 +370,7 @@ enum ProfileDirectory {
     }
 
     /// Intake already bound to a UUID may accept a field statement without
-    /// requiring the profile to contain a real name.
+    /// requiring a nickname.
     static func parseContextualFields(in text: String, for id: UUID) -> [ProfileUpdate] {
         guard !text.contains("？"), !text.contains("?") else { return [] }
         var patch = parseFields(in: text)
@@ -380,15 +382,6 @@ enum ProfileDirectory {
     private static func parseFields(in segment: String) -> ProfileUpdate {
         var patch = ProfileUpdate()
         var unknown: [OracleField] = []
-
-        if let family = capture(#"姓氏\s*(?:是|为)?\s*[:：]?\s*([^，,；;。\n\s]+)"#, in: segment) {
-            if matchesPattern(#"^(?:未知|不详|不确定|不知道|不清楚)$"#, in: family) { unknown.append(.surname) }
-            else { patch.familyName = family }
-        }
-        if let given = capture(#"名字\s*(?:是|为)?\s*[:：]?\s*([^，,；;。\n\s]+)"#, in: segment) {
-            if matchesPattern(#"^(?:未知|不详|不确定|不知道|不清楚)$"#, in: given) { unknown.append(.givenName) }
-            else { patch.givenName = given }
-        }
 
         if let sex = capture(#"(?:性别\s*(?:是|为)?\s*[:：]?\s*|(?:^|[，,；;\s]))(男|女)(?:性|生)?(?=$|[，,；;。\s]|\d{4})"#, in: segment) { patch.sex = sex }
         if matchesPattern(#"(?:性别|性别是|性别为)\s*[:：]?\s*(?:未知|不详|不确定|不知道|不清楚)"#, in: segment) { unknown.append(.gender) }
@@ -462,8 +455,6 @@ enum ProfileDirectory {
         if let latitude = capture(#"(?:出生地)?纬度\s*[:：]?\s*([+-]?\d{1,2}(?:\.\d+)?)"#, in: segment) { patch.birthLatitude = Double(latitude) }
         if let longitude = capture(#"(?:出生地)?经度\s*[:：]?\s*([+-]?\d{1,3}(?:\.\d+)?)"#, in: segment) { patch.birthLongitude = Double(longitude) }
         let english = parseEnglishFields(in: segment)
-        patch.familyName = patch.familyName ?? english.familyName
-        patch.givenName = patch.givenName ?? english.givenName
         patch.sex = patch.sex ?? english.sex
         patch.birthDate = patch.birthDate ?? english.birthDate
         patch.birthTime = english.birthTime ?? patch.birthTime
@@ -500,7 +491,7 @@ enum ProfileDirectory {
     }
 
     private static let englishName = #"([\p{L}][\p{L}\p{M}'’\-]*(?:[ \t]+[\p{L}][\p{L}\p{M}'’\-]*){0,5}?)"#
-    private static let englishFieldBoundary = #"(?=\s*(?:[,;.!?\n\r]|$|(?:was\s+)?born\b|birth(?:day| date| time|place)?\b|date of birth\b|time of birth\b|sex\b|gender\b|time zone\b|surname\b|given name\b))"#
+    private static let englishFieldBoundary = #"(?=\s*(?:[,;.!?\n\r]|$|(?:was\s+)?born\b|birth(?:day| date| time|place)?\b|date of birth\b|time of birth\b|sex\b|gender\b|time zone\b))"#
     private static let englishUnknown = #"(?:unknown|not known|not sure|unavailable|i (?:do not|don['’]t) (?:know|remember))"#
     private static let englishDatePattern = #"(?:\d{4}-\d{2}-\d{2}|(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\.?),?\s+\d{4})\b"#
     private static let englishClockPattern = #"(?:noon|midnight|\d{1,2}(?::[0-5]\d)?(?::[0-5]\d)?\s*(?:[ap]\.?m\.?)?)(?![\p{L}\d:])"#
@@ -510,7 +501,6 @@ enum ProfileDirectory {
         let text = segment.trimmingCharacters(in: .whitespacesAndNewlines)
         var patch = ProfileUpdate()
         let cues: [(OracleField, String)] = [
-            (.surname, #"surname|last name|family name"#), (.givenName, #"given name|first name"#),
             (.gender, #"sex|gender"#), (.birthDate, #"birth date|birthday|date of birth"#),
             (.birthTime, #"birth time|time of birth"#), (.birthTimeZone, #"birth time zone|time zone|timezone"#),
             (.birthPlace, #"birthplace|birth place|place of birth"#)
@@ -523,27 +513,25 @@ enum ProfileDirectory {
         let unknown = cues.compactMap { supportedEnglishFactMatch(field($0.1) + englishUnknown + #"\b"#, in: text) != nil ? $0.0 : nil }
         if !unknown.isEmpty { patch.unknownFields = unknown }
         if unknown.contains(.birthTime) { patch.birthTimeKnown = false }
-        if !unknown.contains(.surname) { patch.familyName = fact(field(cues[0].1) + englishName + englishFieldBoundary) }
-        if !unknown.contains(.givenName) { patch.givenName = fact(field(cues[1].1) + englishName + englishFieldBoundary) }
-        if !unknown.contains(.gender), let value = fact(field(cues[2].1) + #"(male|female)\b"#)
+        if !unknown.contains(.gender), let value = fact(field(cues[0].1) + #"(male|female)\b"#)
             ?? fact(#"(?i)(?:^|[,;.!\n\r])\s*(?:and\s+)?(?:i(?: am|['’]m)\s+)?(male|female)\s*(?=[,;.!\n\r]|$)"#) {
             patch.sex = normalizedSex(value)
         }
 
-        let birth = parseEnglishBirthStatement(in: text, dateFieldCue: field(cues[3].1))
+        let birth = parseEnglishBirthStatement(in: text, dateFieldCue: field(cues[1].1))
         if !EnglishConversation.isLunarDate(text), !unknown.contains(.birthDate) {
-            let value = fact(field(cues[3].1) + "(" + englishDatePattern + ")")
+            let value = fact(field(cues[1].1) + "(" + englishDatePattern + ")")
             patch.birthDate = value.flatMap { normalizedDate($0) ?? englishDate($0) } ?? birth.birthDate
         }
         if !unknown.contains(.birthTime) {
-            let value = fact(field(cues[4].1) + "(" + englishClockPattern + ")")
+            let value = fact(field(cues[2].1) + "(" + englishClockPattern + ")")
             patch.birthTime = value.flatMap(englishClock) ?? birth.birthTime
         }
-        if let zone = fact(field(cues[5].1) + #"([A-Za-z_]+(?:/[A-Za-z_+\-]+)+|(?:UTC|GMT)(?:[+-]\d{1,2}(?::?\d{2})?)?)\b"#) {
+        if let zone = fact(field(cues[3].1) + #"([A-Za-z_]+(?:/[A-Za-z_+\-]+)+|(?:UTC|GMT)(?:[+-]\d{1,2}(?::?\d{2})?)?)\b"#) {
             patch.birthTimeZoneID = normalizedTimeZone(zone)
         }
         if !unknown.contains(.birthPlace),
-           let place = englishPlaceMatch(after: field(cues[6].1), in: text)?.place ?? birth.birthPlace,
+           let place = englishPlaceMatch(after: field(cues[4].1), in: text)?.place ?? birth.birthPlace,
            !EnglishConversation.matches(place, "^" + englishUnknown + "$") { patch.birthPlace = place }
         return patch
     }
@@ -660,23 +648,23 @@ enum ProfileDirectory {
     /// particular, "我是张三的朋友" is not a declaration that the user is 张三.
     static func explicitSelfName(in text: String, profiles: [OracleProfile]) -> String? {
         let source = text as NSString
-        for match in allMatches(#"(?i)(?:^|[,;.!?\n\r])\s*(?:my name is|i am|i['’]m)\s+"# + englishName + englishFieldBoundary, in: text) {
-            guard let name = normalizedName(source.substring(with: match.range(at: 1))), isPlausibleName(name),
+        for match in allMatches(#"(?i)(?:^|[,;.!?\n\r])\s*(?:my (?:name|nickname|alias) is|i am|i['’]m)\s+"# + englishName + englishFieldBoundary, in: text) {
+            guard let name = normalizedAlias(source.substring(with: match.range(at: 1))), isPlausibleAlias(name),
                   !EnglishConversation.matches(name, #"^(?:a|an|the|not|from|currently|just|sure|unsure|doing|looking|trying|asking|wondering)\b|\b(?:friend|relative|sister|brother|partner|colleague)\b"#) else { continue }
             let declaration = source.substring(with: match.range)
-            if EnglishConversation.matches(declaration, #"(?:^|[,;.!?\n\r])\s*my name is\b"#)
-                || profiles.contains(where: { $0.resolvedName == name }) { return name }
+            if EnglishConversation.matches(declaration, #"(?:^|[,;.!?\n\r])\s*my (?:name|nickname|alias) is\b"#)
+                || profiles.contains(where: { $0.normalizedAlias == name }) { return name }
         }
-        let pattern = #"(?:我叫|我是)\s*([^，,；;。！？!?:：\n\r]+?)(?=$|[，,；;。！？!?:：\n\r])"#
-        guard let raw = capture(pattern, in: text), let name = normalizedName(raw), isPlausibleName(name),
-              matchesPattern(#"^(?:[\p{Han}]{2,6}|[A-Za-z][A-Za-z' -]{0,47})$"#, in: name),
+        let pattern = #"(?:我叫|我是|我的(?:代称|代稱|别名|別名|昵称|暱稱)\s*(?:是|为|為)?\s*[:：]?)\s*([^，,；;。！？!?:：\n\r]+?)(?=$|[，,；;。！？!?:：\n\r])"#
+        guard let raw = capture(pattern, in: text), let name = normalizedAlias(raw), isPlausibleAlias(name),
+              matchesPattern(#"^(?:[\p{Han}]{1,12}|[\p{L}\p{N}][\p{L}\p{M}\p{N}'’ ·_\-]{0,47})$"#, in: name),
               !name.contains("的"), !name.hasSuffix("呀"), !name.hasSuffix("啊") else { return nil }
         return name
     }
 
-    private static let selfFactPrefix = #"^\s*(?:我(?:自己)?(?:的)?|本人(?:的)?)\s*(?=出生|生日|性别|时区|姓氏|名字|(?:不(?:知道|清楚|确定|记得)|记不清|忘了).{0,8}(?:几点(?:出生|生)|出生.{0,3}(?:时间|时辰)))"#
+    private static let selfFactPrefix = #"^\s*(?:我(?:自己)?(?:的)?|本人(?:的)?)\s*(?=出生|生日|性别|时区|(?:不(?:知道|清楚|确定|记得)|记不清|忘了).{0,8}(?:几点(?:出生|生)|出生.{0,3}(?:时间|时辰)))"#
 
-    private static let englishSelfFactPrefix = #"(?i)^\s*(?:my\s+(?=birth(?:day| date| time|place)?|date of birth|time of birth|sex|gender|time zone|surname|given name)|i\s+(?:was\s+)?(?=born))"#
+    private static let englishSelfFactPrefix = #"(?i)^\s*(?:my\s+(?=birth(?:day| date| time|place)?|date of birth|time of birth|sex|gender|time zone)|i\s+(?:was\s+)?(?=born))"#
 
     static func hasExplicitSelfFacts(in text: String) -> Bool {
         text.components(separatedBy: CharacterSet(charactersIn: "，,；;。！？!?\n\r")).contains {
@@ -688,7 +676,7 @@ enum ProfileDirectory {
     /// apply the clause to a previous named person or to an unbound profile.
     static func explicitSelfUpdates(in text: String, profiles: [OracleProfile], selfProfileID: UUID?) -> [ProfileUpdate] {
         guard let id = selfProfileID, let selfProfile = profiles.first(where: { $0.id == id }) else { return [] }
-        let name = normalizedName(selfProfile.resolvedName)
+        let name = normalizedAlias(selfProfile.normalizedAlias)
         if let declaration = explicitSelfName(in: text, profiles: profiles), declaration != name { return [] }
         let source = text as NSString
         return allMatches(#"[^，,；;。！？!?\n\r]+[，,；;。！？!?]?"#, in: text).flatMap { range -> [ProfileUpdate] in
@@ -700,7 +688,7 @@ enum ProfileDirectory {
             let fact = String(clause[match.upperBound...])
             guard let name else { return parseContextualFields(in: fact, for: id) }
             return parseExplicitUpdates(in: "\(name)，\(fact)", profiles: [selfProfile]).compactMap { update in
-                guard update.name == name, hasFacts(update) else { return nil }
+                guard update.alias == name, hasFacts(update) else { return nil }
                 var scoped = update
                 scoped.id = id
                 return scoped
@@ -714,32 +702,32 @@ enum ProfileDirectory {
     static func groundedUpdates(_ updates: [ProfileUpdate], in text: String, profiles: [OracleProfile], contextIDs: [UUID] = []) -> [ProfileUpdate] {
         let local = parseExplicitUpdates(in: text, profiles: profiles)
         let anchors = nameAnchors(in: text, profiles: profiles)
-        let independentNameTokens = Set(text.components(separatedBy: CharacterSet(charactersIn: "、，,；;\n\r和与")).compactMap(normalizedName))
+        let independentNameTokens = Set(text.components(separatedBy: CharacterSet(charactersIn: "、，,；;\n\r和与")).compactMap(normalizedAlias))
         let singleContext = Set(contextIDs).count == 1 && !EnglishConversation.introducesOtherPerson(text)
             ? profiles.first { $0.id == contextIDs.first } : nil
         var grounded: [ProfileUpdate] = []
         for update in updates.prefix(20) {
             let existing = update.id.flatMap { id in profiles.first { $0.id == id } }
             if update.id != nil, existing == nil { continue }
-            var name = normalizedName(update.name) ?? normalizedName(existing?.resolvedName)
+            var name = normalizedAlias(update.alias) ?? normalizedAlias(existing?.normalizedAlias)
             var contextBound = false
             if name == nil, let context = singleContext, anchors.isEmpty {
-                name = normalizedName(context.resolvedName); contextBound = true
+                name = normalizedAlias(context.normalizedAlias); contextBound = true
             }
             guard let name else { continue }
             let explicitlyNamed = anchors.contains { $0.name == name }
             // Only an AI-proposed name can use this identity-only fallback.
             // Bare text is not independently turned into a local profile patch.
-            let bareIdentity = isPlausibleName(name) && (normalizedName(text) == name || independentNameTokens.contains(name))
+            let bareIdentity = isPlausibleAlias(name) && (normalizedAlias(text) == name || independentNameTokens.contains(name))
             if !explicitlyNamed && !bareIdentity {
                 guard let context = singleContext, anchors.isEmpty,
-                      normalizedName(context.resolvedName) == name,
+                      normalizedAlias(context.normalizedAlias) == name,
                       update.id == nil || update.id == context.id else { continue }
                 contextBound = true
             }
             var evidence = contextBound
-                ? parseExplicitUpdates(in: name + "，" + text, profiles: profiles).filter { $0.name == name }
-                : local.filter { $0.name == name }
+                ? parseExplicitUpdates(in: name + "，" + text, profiles: profiles).filter { $0.alias == name }
+                : local.filter { $0.alias == name }
             if contextBound, let singleContext {
                 // The caller has identified the owner of this otherwise unbound
                 // response. Keep an explicit self-owned clause separate from
@@ -747,24 +735,20 @@ enum ProfileDirectory {
                 evidence += explicitSelfUpdates(in: text, profiles: profiles, selfProfileID: singleContext.id)
                 let bare = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if matchesPattern(#"^\d{2}:[0-5]\d(?::[0-5]\d)?$"#, in: bare), let time = normalizedTime(bare) {
-                    evidence.append(ProfileUpdate(name: name, birthTime: time))
+                    evidence.append(ProfileUpdate(alias: name, birthTime: time))
                 } else if TimeZone.knownTimeZoneIdentifiers.contains(bare), let zone = normalizedTimeZone(bare) {
-                    evidence.append(ProfileUpdate(name: name, birthTimeZoneID: zone))
+                    evidence.append(ProfileUpdate(alias: name, birthTimeZoneID: zone))
                 }
             }
             guard !evidence.isEmpty || bareIdentity else { continue }
-            var patch = ProfileUpdate(name: name)
-            let matches = profiles.filter { normalizedName($0.resolvedName) == name }
+            var patch = ProfileUpdate(alias: name)
+            let matches = profiles.filter { normalizedAlias($0.normalizedAlias) == name }
             if let context = singleContext, contextBound { patch.id = context.id }
             else if matches.count == 1 { patch.id = matches.first?.id }
             else if let id = update.id,
-                    (!bareIdentity || normalizedName(existing?.resolvedName) == name),
+                    (!bareIdentity || normalizedAlias(existing?.normalizedAlias) == name),
                     (Set(contextIDs) == Set([id]) || text.localizedCaseInsensitiveContains(id.uuidString)) { patch.id = id }
 
-            if let family = update.familyName?.trimmingCharacters(in: .whitespacesAndNewlines),
-               evidence.contains(where: { $0.familyName == family }) { patch.familyName = family }
-            if let given = update.givenName?.trimmingCharacters(in: .whitespacesAndNewlines),
-               evidence.contains(where: { $0.givenName == given }) { patch.givenName = given }
             if let sex = update.sex, evidence.contains(where: { normalizedSex($0.sex) == normalizedSex(sex) && $0.sex != nil }) { patch.sex = sex }
             if let date = update.birthDate, evidence.contains(where: { $0.birthDate == date }) { patch.birthDate = date }
             if let time = update.birthTime,
@@ -805,21 +789,16 @@ enum ProfileDirectory {
         let birthFields: Set<OracleField> = [.birthDate, .birthTime, .birthTimeZone]
         var patchesBirth = !explicitUnknown.isDisjoint(with: birthFields)
         func invalid(_ field: String) {
-            issues.append(.init(kind: .invalidValue, name: normalizedName(profile.resolvedName), message: L10n.text("\(profile.participantLabel)的\(field)格式无效，已保留原资料。", "The \(field) format for \(profile.participantLabel) is invalid. The previous value was kept.")))
+            issues.append(.init(kind: .invalidValue, name: normalizedAlias(profile.normalizedAlias), message: L10n.text("\(profile.participantLabel)的\(field)格式无效，已保留原资料。", "The \(field) format for \(profile.participantLabel) is invalid. The previous value was kept.")))
         }
         // Preserve wall-clock text from old archives before changing any zone.
         var dateText = profile.birthDateText ?? profile.birthDate.map { format($0, zone: profile.birthTimeZoneID, pattern: "yyyy-MM-dd") }
         var timeText = profile.birthTimeText ?? (profile.birthTimeKnown ? profile.birthDate.map { format($0, zone: profile.birthTimeZoneID, pattern: "HH:mm:ss") } : nil)
-        var appliedFamilyName = false, appliedGivenName = false
-        if let family = update.familyName?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            if (1...4).contains(family.count) {
-                profile.familyName = family; profile.unknownFields.remove(.surname); appliedFamilyName = true
-            } else { invalid(L10n.text("姓氏", "family name")) }
-        }
-        if let given = update.givenName?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            if (1...4).contains(given.count) {
-                profile.givenName = given; profile.unknownFields.remove(.givenName); appliedGivenName = true
-            } else { invalid(L10n.text("名字", "given name")) }
+        let alias = normalizedAlias(update.alias)
+        if let alias {
+            profile.alias = alias
+            profile.isAnonymousRecord = nil
+            profile.unknownFields.remove(.alias)
         }
         if let sex = update.sex {
             switch sex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -878,8 +857,7 @@ enum ProfileDirectory {
         profile.unknownFields.formUnion(explicitUnknown)
         var declared = profile.declaredUnknownFields ?? original.unknownFields
         declared.formUnion(explicitUnknown)
-        if appliedFamilyName && !explicitUnknown.contains(.surname) { declared.remove(.surname) }
-        if appliedGivenName && !explicitUnknown.contains(.givenName) { declared.remove(.givenName) }
+        if alias != nil && !explicitUnknown.contains(.alias) { declared.remove(.alias) }
         if update.sex != nil && !explicitUnknown.contains(.gender) { declared.remove(.gender) }
         if update.birthDate != nil && !explicitUnknown.contains(.birthDate) { declared.remove(.birthDate) }
         if profile.birthTimeKnown, timeText != nil, !profile.unknownFields.contains(.birthTime) { declared.remove(.birthTime) }
@@ -887,9 +865,10 @@ enum ProfileDirectory {
         if update.birthTimeZoneID != nil && !explicitUnknown.contains(.birthTimeZone) { declared.remove(.birthTimeZone) }
         if update.birthPlace != nil && !explicitUnknown.contains(.birthPlace) { declared.remove(.birthPlace) }
         if update.birthLatitude != nil && update.birthLongitude != nil && !explicitUnknown.contains(.birthCoordinates) { declared.remove(.birthCoordinates) }
-        if explicitUnknown.contains(.name) { profile.name = nil; profile.displayName = "" }
-        if explicitUnknown.contains(.surname) { profile.familyName = "" }
-        if explicitUnknown.contains(.givenName) { profile.givenName = "" }
+        if explicitUnknown.contains(.alias) {
+            profile.alias = nil
+            profile.isAnonymousRecord = true
+        }
         if explicitUnknown.contains(.gender) { profile.sex = "未提供" }
         if explicitUnknown.contains(.birthPlace) { profile.birthPlace = ""; profile.birthDistrictCode = nil }
         if explicitUnknown.contains(.birthCoordinates) { profile.birthLatitude = nil; profile.birthLongitude = nil }
@@ -934,7 +913,7 @@ enum ProfileDirectory {
     private static func nameAnchors(in text: String, profiles: [OracleProfile], routing: Bool = false) -> [NameAnchor] {
         var anchors: [NameAnchor] = []
         let ns = text as NSString
-        let knownNames = Set(profiles.compactMap { normalizedName($0.resolvedName) })
+        let knownNames = Set(profiles.compactMap { normalizedAlias($0.normalizedAlias) })
         for name in knownNames {
             for match in allMatches(NSRegularExpression.escapedPattern(for: name), in: text) {
                 guard knownNameHasBoundaries(match.range, in: text, routing: routing) else { continue }
@@ -942,18 +921,21 @@ enum ProfileDirectory {
             }
         }
         let name = #"([\p{Han}]{2,6}?|[A-Za-z][A-Za-z' -]{0,47}?)"#
-        let boundary = #"(?=$|[，,；;。！？\n\r\s0-9]|(?:的)?(?:出生|生日|性别|时区|姓氏|名字))"#
+        let boundary = #"(?=$|[，,；;。！？\n\r\s0-9]|(?:的)?(?:出生|生日|性别|时区))"#
+        let explicitAlias = #"([\p{Han}]{1,12}?|[\p{L}\p{N}][\p{L}\p{M}\p{N}'’ ·_\-]{0,47}?)"#
+        let aliasBoundary = #"(?=$|[，,；;。！？\n\r]|\s*\d{4}[年./-]|\s+(?:出生|生日|性别|时区)|(?:的)?(?:出生|生日|性别|时区))"#
         let patterns: [(String, Bool)] = [
-            (#"(?:姓名(?!\s*五格)|名字|名叫|我叫|他叫|她叫|叫做|我是|记住|记下|记录|保存|新增|添加|补充|更新)\s*(?:是|为)?\s*[:：]?\s*"# + name + boundary, true),
-            (#"(?i)(?:^|[,;.!?\n\r])\s*(?:name\s*[:=]\s*|my name is\s+|i am\s+|i['’]m\s+)"# + englishName + englishFieldBoundary, true),
+            (#"(?:(?:代称|代稱|别名|別名|昵称|暱稱|名叫|我叫|他叫|她叫|叫做)\s*(?:是|为|為)?\s*[:：]?\s*|姓名\s*[:：]\s*)"# + explicitAlias + aliasBoundary, true),
+            (#"(?:名叫|我叫|他叫|她叫|叫做|我是|记住|记下|记录|保存|新增|添加|补充|更新)\s*(?:是|为)?\s*[:：]?\s*"# + name + boundary, true),
+            (#"(?i)(?:^|[,;.!?\n\r])\s*(?:(?:name|nickname|alias)\s*[:=]\s*|my (?:name|nickname|alias) is\s+|i am\s+|i['’]m\s+)"# + englishName + englishFieldBoundary, true),
             (#"(?i)(?:^|[;.!?\n\r]|,\s*and\b)\s*"# + englishName
-                + #"(?=\s*(?:['’]s)?\s*[:,]?\s*(?:(?:was\s+)?born\b|birth(?:day| date| time|place)?\b|date of birth\b|time of birth\b|sex\b|gender\b|time zone\b|surname\b|given name\b))"#, false),
-            (#"(?:^|[，,；;。\n\r]|和|与|及)\s*"# + name + #"(?=\s*[，,:：\s]*(?:(?:的)?(?:出生|生日|性别|时区|姓氏|名字)|[男女](?:性|生)?(?:[，,；;。\s]|\d)|\d{4}[年./-]))"#, false)
+                + #"(?=\s*(?:['’]s)?\s*[:,]?\s*(?:(?:was\s+)?born\b|birth(?:day| date| time|place)?\b|date of birth\b|time of birth\b|sex\b|gender\b|time zone\b))"#, false),
+            (#"(?:^|[，,；;。\n\r]|和|与|及)\s*"# + name + #"(?=\s*[，,:：\s]*(?:(?:的)?(?:出生|生日|性别|时区)|[男女](?:性|生)?(?:[，,；;。\s]|\d)|\d{4}[年./-]))"#, false)
         ]
         for (pattern, explicitName) in patterns {
             for match in allMatches(pattern, in: text) {
                 let range = match.range(at: 1)
-                guard let value = normalizedName(ns.substring(with: range)), isPlausibleName(value) else { continue }
+                guard let value = normalizedAlias(ns.substring(with: range)), isPlausibleAlias(value) else { continue }
                 // Once a saved name has a verified boundary, do not swallow
                 // following correction words into a longer inferred identity.
                 if !explicitName, anchors.contains(where: {
@@ -962,18 +944,6 @@ enum ProfileDirectory {
                 let cue = ns.substring(with: NSRange(location: match.range.location, length: range.location - match.range.location))
                 if EnglishConversation.matches(cue, #"\bi(?: am|['’]m)\s*$"#), explicitSelfName(in: text, profiles: profiles) != value { continue }
                 anchors.append(.init(name: value, range: range, explicitName: explicitName))
-            }
-        }
-        // Once a person is identified in a clause, a subsequent "名字" field
-        // is the separately supplied given name, not another person's identity.
-        let allAnchors = anchors
-        anchors.removeAll { anchor in
-            let before = ns.substring(to: anchor.range.location)
-            guard let label = firstMatch(#"名字\s*(?:是|为)?\s*[:：]?\s*$"#, in: before) else { return false }
-            return allAnchors.contains { earlier in
-                guard NSMaxRange(earlier.range) <= label.range.location else { return false }
-                let between = ns.substring(with: NSRange(location: NSMaxRange(earlier.range), length: label.range.location - NSMaxRange(earlier.range)))
-                return between.rangeOfCharacter(from: CharacterSet(charactersIn: "；;。\n\r")) == nil
             }
         }
         anchors.sort { $0.range.location == $1.range.location ? $0.range.length > $1.range.length : $0.range.location < $1.range.location }
@@ -993,8 +963,8 @@ enum ProfileDirectory {
         let before = source.substring(to: range.location)
         let after = source.substring(from: NSMaxRange(range))
         if let next = after.first, matchesPattern(#"^\p{Han}$"#, in: String(next)) {
-            var cues = ["的", "和", "与", "及", "跟", "同", "出生", "生日", "生于", "性别", "时区", "时间", "工作", "事业", "感情", "婚姻", "财运", "运势", "健康", "姓名", "姓氏", "名字", "关系", "合盘", "合婚", "最近", "今年", "明年", "未来", "接下来", "能否", "是否", "怎么样", "如何", "情况", "一起", "共同", "想", "要", "是", "为", "不是", "并非"]
-            if routing { cues += ["了", "呢", "下周", "这周", "下个月", "这几天", "能不能", "会不会", "合不合", "合适", "适合", "适不适合", "合伙", "相处", "这个名字", "这个笔名", "当笔名", "作为笔名", "换成", "改成", "换掉", "替换为", "先不看", "不看", "不算", "不问"] }
+            var cues = ["的", "和", "与", "及", "跟", "同", "出生", "生日", "生于", "性别", "时区", "时间", "工作", "事业", "感情", "婚姻", "财运", "运势", "健康", "代称", "昵称", "关系", "合盘", "合婚", "最近", "今年", "明年", "未来", "接下来", "能否", "是否", "怎么样", "如何", "情况", "一起", "共同", "想", "要", "是", "为", "不是", "并非"]
+            if routing { cues += ["了", "呢", "下周", "这周", "下个月", "这几天", "能不能", "会不会", "合不合", "合适", "适合", "适不适合", "合伙", "相处", "换成", "改成", "换掉", "替换为", "先不看", "不看", "不算", "不问"] }
             let retractsOwnBirthTime = matchesPattern(#"^(?:不(?:知道|清楚|确定|记得)|记不清|忘了)(?:自己|具体|到底|当时|是|在|的){0,3}(?:几点(?:钟)?(?:出生|生的?)|出生(?:的)?(?:时间|时辰|时刻))"#, in: after)
                 || matchesPattern(#"^(?:不要用|别用|不用|不能用|撤回|作废)"#, in: after)
                     && retractsBirthTime(in: after)
@@ -1002,31 +972,31 @@ enum ProfileDirectory {
             guard cues.contains(where: after.hasPrefix) || retractsOwnBirthTime else { return false }
         } else if let next = after.first, next.isLetter { return false }
         if let previous = before.last, matchesPattern(#"^\p{Han}$"#, in: String(previous)) {
-            var cues = ["我叫", "我是", "名叫", "他叫", "她叫", "叫做", "姓名", "名字", "请看", "看看", "关于", "补充", "更新", "记录", "记住", "记下", "保存", "新增", "添加", "还有", "以及", "和", "与", "及", "跟", "同", "给", "为", "替", "对", "问", "是", "叫", "让"]
+            var cues = ["我叫", "我是", "名叫", "他叫", "她叫", "叫做", "代称", "别名", "昵称", "请看", "看看", "关于", "补充", "更新", "记录", "记住", "记下", "保存", "新增", "添加", "还有", "以及", "和", "与", "及", "跟", "同", "给", "为", "替", "对", "问", "是", "叫", "让"]
             if routing { cues += ["换成", "改成", "改看", "改问", "改算", "换", "看", "算", "看一下", "问一下", "算一下", "把", "将", "并非", "不用", "不要", "朋友", "同事", "同学", "对象", "伴侣", "家人", "爸爸", "妈妈", "父亲", "母亲", "孩子", "儿子", "女儿"] }
             guard cues.contains(where: before.hasSuffix) else { return false }
         } else if let previous = before.last, previous.isLetter { return false }
         return true
     }
 
-    private static func isPlausibleName(_ name: String) -> Bool {
-        guard (2...48).contains(name.count), !name.contains("的"),
+    private static func isPlausibleAlias(_ name: String) -> Bool {
+        guard (1...48).contains(name.count), !name.contains("的"),
               !["资料", "信息", "档案", "数据"].contains(name),
               !["在", "于", "是", "为", "要", "想", "会", "将", "这个", "那个"].contains(where: name.hasSuffix),
               !["补充", "更新", "新增", "添加"].contains(where: name.hasPrefix) else { return false }
-        let excluded = ["本人", "自己", "朋友", "家人", "对象", "父亲", "母亲", "爸爸", "妈妈", "孩子", "同事", "同学", "老师", "先生", "女士", "小姐", "出生", "生日", "时间", "日期", "性别", "姓名", "姓氏", "名字", "笔名", "时区", "不确定", "不知道", "不详", "未知", "请", "帮我", "今年", "现在", "住在", "来自", "记住", "记录", "保存", "我叫", "我是", "他的", "她的", "我的"]
+        let excluded = ["本人", "自己", "朋友", "家人", "对象", "父亲", "母亲", "爸爸", "妈妈", "孩子", "同事", "同学", "老师", "先生", "女士", "小姐", "出生", "生日", "时间", "日期", "性别", "代称", "别名", "昵称", "时区", "不确定", "不知道", "不详", "未知", "请", "帮我", "今年", "现在", "住在", "来自", "记住", "记录", "保存", "我叫", "我是", "他的", "她的", "我的"]
         return !excluded.contains(where: name.contains)
             && !EnglishConversation.matches(name, #"^(?:i|me|myself|my|he|she|they|was|is|were|did|could|might|maybe|birth|born|unknown|not sure|date|time|name|gender|sex|hello|thanks|thank you|yes|no)\b"#)
     }
 
-    private static func normalizedName(_ value: String?) -> String? {
+    private static func normalizedAlias(_ value: String?) -> String? {
         guard let value else { return nil }
         let name = value.split(whereSeparator: \.isWhitespace).joined(separator: " ").precomposedStringWithCanonicalMapping
         return name.isEmpty || name.count > 80 || ["我", "本人", "自己", "他人", "他人资料", "我的资料", "未知", "未提供"].contains(name) ? nil : name
     }
 
     private static func hasFacts(_ update: ProfileUpdate) -> Bool {
-        update.familyName != nil || update.givenName != nil || update.sex != nil || update.birthDate != nil || update.birthTime != nil || update.birthTimeKnown != nil || update.birthTimeZoneID != nil || update.birthPlace != nil || update.birthLatitude != nil || update.birthLongitude != nil || !(update.unknownFields ?? []).isEmpty
+        update.sex != nil || update.birthDate != nil || update.birthTime != nil || update.birthTimeKnown != nil || update.birthTimeZoneID != nil || update.birthPlace != nil || update.birthLatitude != nil || update.birthLongitude != nil || !(update.unknownFields ?? []).isEmpty
     }
 
     private static func normalizedSex(_ value: String?) -> String? {

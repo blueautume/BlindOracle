@@ -156,7 +156,7 @@ final class AIServiceTests: XCTestCase {
     }
 
     func testSavedProfileFieldQuestionsUseTheFormInsteadOfRepeatingChatPrompts() {
-        XCTAssertTrue(AIPlanRouting.shouldOpenFormForProfileRequest(action: "clarify", note: "这次要看的姓名是什么？", question: "看一下财运明年", hasPendingQuestion: false))
+        XCTAssertTrue(AIPlanRouting.shouldOpenFormForProfileRequest(action: "clarify", note: "这次问事用什么代称？", question: "看一下财运明年", hasPendingQuestion: false))
         XCTAssertTrue(AIPlanRouting.shouldOpenFormForProfileRequest(action: "reply", note: "请明确出生地时区。", question: "李浩的事业", hasPendingQuestion: false))
         XCTAssertTrue(AIPlanRouting.shouldOpenFormForProfileRequest(action: "collect", note: "请补充生日和性别。", question: "李浩", hasPendingQuestion: true))
     }
@@ -200,7 +200,7 @@ final class AIServiceTests: XCTestCase {
         XCTAssertFalse(AIPlanRouting.shouldOpenFormForProfileRequest(action: "supplement",
             note: "请补充出生日期与出生时区，才能增加这项参考。", question: "补充看看长期事业选择", hasPendingQuestion: false))
         XCTAssertFalse(AIPlanRouting.shouldOpenFormForProfileRequest(action: "supplement",
-            note: "请在资料表确认姓名和生日。", question: "继续", hasPendingQuestion: true))
+            note: "请在资料表确认人物和生日。", question: "继续", hasPendingQuestion: true))
     }
 
     func testStreamingJSONShowsOnlyTextAndPreservesEscapes() {

@@ -65,8 +65,6 @@ extension OracleMethod {
         case .meihua: "梅花易数"
         case .qimen: "奇门遁甲"
         case .xiaoliuren: "小六壬"
-        case .chenggu: "称骨"
-        case .xingming: "姓名五格"
         case .astrology: "西方占星"
         case .tarot: "塔罗牌"
         }

@@ -10,7 +10,7 @@ final class SavedProfileReuseTests: XCTestCase {
     }
 
     private func person(_ name: String = "陈平", date: String = "1992-06-15") throws -> OracleProfile {
-        let patch = ProfileUpdate(name: name, sex: "男", birthDate: date, birthTime: "08:30", birthTimeZoneID: "Asia/Tokyo", birthPlace: "东京",
+        let patch = ProfileUpdate(alias: name, sex: "男", birthDate: date, birthTime: "08:30", birthTimeZoneID: "Asia/Tokyo", birthPlace: "东京",
                                   birthLatitude: 35.6762, birthLongitude: 139.6503)
         return try XCTUnwrap(ProfileDirectory.applying([patch], to: []).profiles.first)
     }
@@ -30,13 +30,13 @@ final class SavedProfileReuseTests: XCTestCase {
 
     private func assertKnownFacts(_ actual: OracleProfile, match expected: OracleProfile, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(actual.id, expected.id, file: file, line: line)
-        XCTAssertEqual(actual.resolvedName, expected.resolvedName, file: file, line: line)
+        XCTAssertEqual(actual.normalizedAlias, expected.normalizedAlias, file: file, line: line)
         XCTAssertEqual(actual.birthDateText, expected.birthDateText, file: file, line: line)
         XCTAssertEqual(actual.birthTimeText, expected.birthTimeText, file: file, line: line)
         XCTAssertEqual(actual.birthTimeZoneID, "Asia/Tokyo", file: file, line: line)
         XCTAssertEqual(actual.birthPlace, "东京", file: file, line: line)
         XCTAssertTrue(actual.birthTimeKnown, file: file, line: line)
-        XCTAssertTrue(actual.unknownFields.isDisjoint(with: [.name, .birthDate, .birthTime, .birthTimeZone]), file: file, line: line)
+        XCTAssertTrue(actual.unknownFields.isDisjoint(with: [.alias, .birthDate, .birthTime, .birthTimeZone]), file: file, line: line)
     }
 
     @MainActor func testSoleSavedNamedProfilePrefillsAsCandidateAndCanSubmitWithoutRetypingFacts() async throws {
@@ -134,7 +134,7 @@ final class SavedProfileReuseTests: XCTestCase {
         let first = try person(), second = try person("李四", date: "1998-01-02")
         store.saveProfile(first); store.saveProfile(second); store.selfProfileID = first.id
         XCTAssertEqual(store.defaultParticipants(for: plan(ids: [])).map(\.id), [first.id])
-        XCTAssertEqual(store.defaultParticipants(for: plan(ids: [], names: [second.resolvedName])).map(\.id), [second.id])
+        XCTAssertEqual(store.defaultParticipants(for: plan(ids: [], names: [second.normalizedAlias])).map(\.id), [second.id])
         XCTAssertTrue(store.defaultParticipants(for: plan(subject: "他人", ids: [])).isEmpty)
     }
 
@@ -148,7 +148,7 @@ final class SavedProfileReuseTests: XCTestCase {
             let question = "只用八字看看陈平明年的运势"
             store.resolveParticipants(in: &proposed, question: question)
             XCTAssertEqual(proposed.participantIDs, [named.id])
-            XCTAssertEqual(proposed.participantNames, [named.resolvedName])
+            XCTAssertEqual(proposed.participantNames, [named.normalizedAlias])
             assertKnownFacts(try XCTUnwrap(store.defaultParticipants(for: proposed).first), match: named)
         }
         XCTAssertEqual(Set(store.profiles.map(\.id)), [named.id, other.id])
@@ -162,7 +162,7 @@ final class SavedProfileReuseTests: XCTestCase {
         proposed.action = "intake"
         store.resolveParticipants(in: &proposed, question: "只用八字看看我明年的财运")
         XCTAssertEqual(proposed.participantIDs, [own.id])
-        XCTAssertEqual(proposed.participantNames, [own.resolvedName])
+        XCTAssertEqual(proposed.participantNames, [own.normalizedAlias])
         assertKnownFacts(try XCTUnwrap(store.defaultParticipants(for: proposed).first), match: own)
     }
 
@@ -227,8 +227,8 @@ final class SavedProfileReuseTests: XCTestCase {
         let saved = try person(); store.saveProfile(saved)
         store.pendingPlan = plan(ids: [saved.id])
         var stale = saved
-        stale.name = ""; stale.birthTimeZoneID = "UTC"
-        stale.unknownFields.formUnion([.name, .birthTimeZone])
+        stale.alias = ""; stale.birthTimeZoneID = "UTC"
+        stale.unknownFields.formUnion([.alias, .birthTimeZone])
         stale.declaredUnknownFields = []
         store.saveIntakeDraft(profiles: [stale], numbers: [], sessionID: store.intakeSessionID)
         store.showIntake = false

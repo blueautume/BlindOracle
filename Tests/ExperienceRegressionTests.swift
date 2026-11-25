@@ -12,7 +12,7 @@ final class ExperienceRegressionTests: XCTestCase {
     }
 
     private func person() throws -> OracleProfile {
-        var person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "陈平", sex: "男", birthDate: "1992-06-15",
+        var person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "陈平", sex: "男", birthDate: "1992-06-15",
             birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai", birthPlace: "上海",
             birthLatitude: 31.2304, birthLongitude: 121.4737)], to: []).profiles.first)
         person.currentPlace = "上海市黄浦区"
@@ -167,7 +167,7 @@ final class ExperienceRegressionTests: XCTestCase {
 
     @MainActor func testOnlyHerAfterAProfileUpdateUsesTheOtherParticipantsSavedResult() async throws {
         let own = try person()
-        let other = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "李岚", sex: "女", birthDate: "1995-03-11",
+        let other = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "李岚", sex: "女", birthDate: "1995-03-11",
             birthTime: "14:00", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
         let question = "陈平和李岚合伙开店应该先谈清什么？"
         let plan = OraclePlan(intent: "合作", subject: "多人", methods: [.bazi], requiredFields: [], note: "", question: question)
@@ -197,9 +197,9 @@ final class ExperienceRegressionTests: XCTestCase {
 
     @MainActor func testOnlyHerAfterUpdatingAThirdPersonDoesNotSilentlyChooseTheOldPartner() async throws {
         let own = try person()
-        let other = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "李岚", sex: "女", birthDate: "1995-03-11",
+        let other = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "李岚", sex: "女", birthDate: "1995-03-11",
             birthTime: "14:00", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
-        let third = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "王安", sex: "女", birthDate: "1993-07-20",
+        let third = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "王安", sex: "女", birthDate: "1993-07-20",
             birthTime: "10:00", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
         let question = "陈平和李岚合伙开店应该先谈清什么？"
         let plan = OraclePlan(intent: "合作", subject: "多人", methods: [.bazi], requiredFields: [], note: "", question: question)
@@ -424,7 +424,7 @@ final class ExperienceRegressionTests: XCTestCase {
         let question = "用紫微看陈平今年工作上的机会"
         var plan = OraclePlan(intent: "工作机会", subject: "本人", methods: [.ziwei], requiredFields: [.birthDate, .birthTime, .birthTimeZone, .gender],
                               note: "请确认出生资料", question: question)
-        plan.mandatoryMethods = [.ziwei]; plan.participantIDs = [person.id]; plan.participantNames = [person.resolvedName]
+        plan.mandatoryMethods = [.ziwei]; plan.participantIDs = [person.id]; plan.participantNames = [person.normalizedAlias]
         let conversation = OracleConversation(messages: [ChatMessage(role: .user, content: question)], pendingPlan: plan)
         try vault.save([person], as: "profiles")
         try vault.save(Optional(person.id), as: "self-profile-id")

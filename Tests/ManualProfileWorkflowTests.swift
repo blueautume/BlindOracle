@@ -7,7 +7,7 @@ final class ManualProfileWorkflowTests: XCTestCase {
         let vault = try temporaryVault()
         let store = OracleStore(vault: vault, bootstrapCredential: false)
 
-        store.send("请保存档案，姓名：林舟，出生日期：1993-06-12。先不算。")
+        store.send("请保存档案，代称：林舟，出生日期：1993-06-12。先不算。")
         try await waitUntilIdle(store)
         XCTAssertTrue(store.profiles.isEmpty)
         XCTAssertNil(store.selfProfileID)
@@ -191,9 +191,9 @@ final class ManualProfileWorkflowTests: XCTestCase {
 
     private func person(_ name: String, date: String = "1992-06-15", clock: String = "08:30") throws -> OracleProfile {
         let instant = try XCTUnwrap(ISO8601DateFormatter().date(from: "\(date)T\(clock):00+08:00"))
-        return OracleProfile(sex: "男", birthDate: instant, birthPlace: "上海", birthLatitude: 31.2304, birthLongitude: 121.4737,
+        return OracleProfile(alias: name, sex: "男", birthDate: instant, birthPlace: "上海", birthLatitude: 31.2304, birthLongitude: 121.4737,
                              updatedAt: Date(timeIntervalSince1970: 1_730_000_000),
-                             name: name, birthDateText: date, birthTimeText: clock)
+                             birthDateText: date, birthTimeText: clock)
     }
 
     private func changingBirthTime(of person: OracleProfile, to clock: String) throws -> OracleProfile {

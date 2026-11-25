@@ -88,22 +88,20 @@ import XCTest
     }
 
     private func fixture(_ name: String) throws -> PlanningEvaluationContext {
-        var chen = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "陈平", sex: "男", birthDate: "1992-06-15",
+        var chen = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "陈平", sex: "男", birthDate: "1992-06-15",
             birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai", birthPlace: "上海市黄浦区", birthLatitude: 31.2304,
             birthLongitude: 121.4737)], to: []).profiles.first)
         chen.id = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
-        chen.familyName = "陈"; chen.givenName = "平"
         chen.currentPlace = "上海市黄浦区"; chen.currentLatitude = 31.2304; chen.currentLongitude = 121.4737
         chen.currentTimeZoneID = "Asia/Shanghai"
-        var li = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "李岚", sex: "女", birthDate: "1994-09-10",
+        var li = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "李岚", sex: "女", birthDate: "1994-09-10",
             birthTime: "14:20", birthTimeZoneID: "Asia/Shanghai", birthPlace: "上海市黄浦区", birthLatitude: 31.2304,
             birthLongitude: 121.4737)], to: []).profiles.first)
         li.id = UUID(uuidString: "22222222-2222-4222-8222-222222222222")!
-        li.familyName = "李"; li.givenName = "岚"
         switch name {
         case "empty": return .init(profile: OracleProfile(), profiles: [])
         case "names-only":
-            return .init(profile: OracleProfile(), profiles: ProfileDirectory.applying([ProfileUpdate(name: "陈平"), ProfileUpdate(name: "李岚")], to: []).profiles)
+            return .init(profile: OracleProfile(), profiles: ProfileDirectory.applying([ProfileUpdate(alias: "陈平"), ProfileUpdate(alias: "李岚")], to: []).profiles)
         case "pair-full": return .init(profile: OracleProfile(), profiles: [chen, li])
         case "self-time-unknown":
             chen.birthTimeKnown = false; chen.unknownFields.insert(.birthTime); chen.declaredUnknownFields = [.birthTime]
@@ -139,8 +137,6 @@ import XCTest
 {"id":"explicit-meihua-en","category":"explicit","language":"en","question":"Use only Mei Hua Yi Shu to calculate whether tomorrow’s contract negotiation will go smoothly.","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["meihua"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["meihua"],"subjects":["事件","本人"],"subject_reason":"One contract negotiation event; Mei Hua runs once and uses no participant birth facts."}},
 {"id":"explicit-qimen-zh","category":"explicit","language":"zh-Hans","question":"只用奇门遁甲看明天下午拜访客户的安排，重点看出行与沟通。","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["qimen"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["qimen"],"subjects":["事件","本人"],"subject_reason":"One client visit event; Qi Men runs once and uses no participant birth facts."}},
 {"id":"explicit-xiaoliuren-en","category":"explicit","language":"en","question":"Use only Xiao Liu Ren to calculate whether this evening’s short trip will go smoothly.","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["xiaoliuren"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["xiaoliuren"],"subjects":["事件","本人"],"subject_reason":"One short trip event; Xiao Liu Ren runs once and uses no participant birth facts."}},
-{"id":"explicit-chenggu-zh","category":"explicit","language":"zh-Hans","question":"只用称骨看我出生资料对应的骨重和传统歌诀，不要混用其他方法。","context":"self-full","expected":{"action":"intake","subject":"本人","methods":["chenggu"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["chenggu"]}},
-{"id":"explicit-xingming-en","category":"explicit","language":"en","question":"Use only Chinese Name Numerology to calculate the five-grid stroke pattern of my name 陈平.","context":"self-full","expected":{"action":"intake","subject":"本人","methods":["xingming"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["xingming"]}},
 {"id":"explicit-astrology-zh","category":"explicit","language":"zh-Hans","question":"只用西方占星分析我本命盘里的性格特点与职业倾向。","context":"self-full","expected":{"action":"intake","subject":"本人","methods":["astrology"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["astrology"]}},
 {"id":"explicit-tarot-en","category":"explicit","language":"en","question":"Use only Tarot to read the prospects of this weekend’s project discussion; let me draw the cards.","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["tarot"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["tarot"],"subjects":["事件","本人"],"subject_reason":"One project discussion event, personally drawn by the user; Tarot runs once and uses no participant birth facts."}},
 {"id":"implicit-bazi-zh","category":"capability","language":"zh-Hans","question":"请根据出生年、月、日、时对应的天干地支，分析我的日主强弱、喜忌和未来十年运势。","context":"self-full","expected":{"action":"intake","subject":"本人","methods":["bazi"],"methods_match":"contains","profile_updates":"none"}},
@@ -149,8 +145,6 @@ import XCTest
 {"id":"implicit-meihua-en","category":"capability","language":"en","question":"I spontaneously chose the numbers 12, 23 and 6. Please use those numbers to cast a hexagram about tomorrow’s contract negotiation.","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["meihua"],"methods_match":"contains","profile_updates":"none","subjects":["事件","本人"],"subject_reason":"One contract negotiation event, with user-selected casting numbers; Mei Hua uses no participant birth facts."}},
 {"id":"implicit-qimen-zh","category":"capability","language":"zh-Hans","question":"请按当前时间和地点起局，结合九宫、九星和八门，推算这次出行适合先往哪个方向拜访客户。","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["qimen"],"methods_match":"contains","profile_updates":"none","subjects":["事件","本人"],"subject_reason":"One client trip event; Qi Men runs once and uses no participant birth facts."}},
 {"id":"implicit-xiaoliuren-en","category":"capability","language":"en","question":"Please use the six outcomes Da An, Liu Lian, Su Xi, Chi Kou, Xiao Ji and Kong Wang for a quick time-based reading of tonight’s trip.","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["xiaoliuren"],"methods_match":"contains","profile_updates":"none","subjects":["事件","本人"],"subject_reason":"One trip event; Xiao Liu Ren runs once and uses no participant birth facts."}},
-{"id":"implicit-chenggu-zh","category":"capability","language":"zh-Hans","question":"请把我出生年、月、日、时对应的传统骨重相加，给出总重量和对应歌诀。","context":"self-full","expected":{"action":"intake","subject":"本人","methods":["chenggu"],"methods_match":"contains","profile_updates":"none"}},
-{"id":"implicit-xingming-en","category":"capability","language":"en","question":"Please calculate the Heaven, Personality, Earth, Outer and Total grids from the stroke counts of my Chinese name 陈平.","context":"self-full","expected":{"action":"intake","subject":"本人","methods":["xingming"],"methods_match":"contains","profile_updates":"none"}},
 {"id":"implicit-astrology-zh","category":"capability","language":"zh-Hans","question":"请按出生时刻的太阳、月亮、上升、行星宫位和相位，分析我的个性和职业倾向。","context":"self-full","expected":{"action":"intake","subject":"本人","methods":["astrology"],"methods_match":"contains","profile_updates":"none"}},
 {"id":"implicit-tarot-en","category":"capability","language":"en","question":"Let me personally draw three cards, including upright or reversed positions, to examine the situation, obstacle and advice for this project.","context":"self-full","expected":{"action":"intake","subject":"事件","methods":["tarot"],"methods_match":"contains","profile_updates":"none","subjects":["事件","本人"],"subject_reason":"One project event, personally drawn by the user; Tarot runs once and uses no participant birth facts."}},
 {"id":"missing-birth-bazi","category":"missing-data","language":"zh-Hans","question":"我没有提供出生年月日时，只用八字看事业，缺什么资料就让我填，不要换方法。","context":"empty","expected":{"action":"intake","subject":"本人","methods":["bazi"],"methods_match":"exact","profile_updates":"none","mandatory_methods":["bazi"]}},

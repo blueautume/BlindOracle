@@ -10,7 +10,7 @@ final class FormIntakeTests: XCTestCase {
     }
 
     private func person(_ name: String = "张三", date: String = "1995-01-02", time: String = "08:30") throws -> OracleProfile {
-        let patch = ProfileUpdate(name: name, sex: "男", birthDate: date, birthTime: time, birthTimeZoneID: "Asia/Shanghai", birthPlace: "北京",
+        let patch = ProfileUpdate(alias: name, sex: "男", birthDate: date, birthTime: time, birthTimeZoneID: "Asia/Shanghai", birthPlace: "北京",
                                   birthLatitude: 39.9, birthLongitude: 116.4)
         return try XCTUnwrap(ProfileDirectory.applying([patch], to: []).profiles.first)
     }
@@ -26,7 +26,7 @@ final class FormIntakeTests: XCTestCase {
     private func plan(_ methods: [OracleMethod], people: [OracleProfile] = [], strict: Bool = false) -> OraclePlan {
         var plan = OraclePlan(intent: "统一填写", subject: people.count > 1 ? "多人" : "事件", methods: methods, requiredFields: [], note: "", question: "接下来应该怎样安排？")
         plan.participantIDs = people.map(\.id)
-        plan.participantNames = people.map(\.resolvedName)
+        plan.participantNames = people.map(\.normalizedAlias)
         if strict { plan.mandatoryMethods = methods }
         return plan
     }
@@ -65,7 +65,7 @@ final class FormIntakeTests: XCTestCase {
             XCTAssertTrue(store.pendingPlan?.methods.contains(.bazi) == true)
             XCTAssertEqual(store.intakeParticipants.count, 1)
             let person = try XCTUnwrap(store.intakeParticipants.first)
-            XCTAssertEqual(person.resolvedName, "Alex Chen")
+            XCTAssertEqual(person.normalizedAlias, "Alex Chen")
             XCTAssertEqual(person.sex, "男")
             XCTAssertEqual(person.birthDateText, "1995-06-15")
             XCTAssertEqual(person.birthTimeText, "09:30")
@@ -76,7 +76,7 @@ final class FormIntakeTests: XCTestCase {
 
             let draft = ProfileFormDraft(profile: person)
             XCTAssertTrue(draft.birthDateKnown)
-            XCTAssertEqual(draft.legacyUnsplitName, "Alex Chen")
+            XCTAssertEqual(draft.profile.alias, "Alex Chen")
             XCTAssertEqual(draft.profile.birthPlace, "Shanghai")
             XCTAssertFalse(draft.profile.unknownFields.contains(.birthDate))
             XCTAssertFalse(draft.profile.unknownFields.contains(.birthTime))
@@ -165,7 +165,7 @@ final class FormIntakeTests: XCTestCase {
 
     @MainActor func testStrictMissingFieldsStayInTheFormAndReportEveryRequiredGapTogether() async throws {
         let store = OracleStore(vault: try temporaryVault(), bootstrapCredential: false)
-        let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "张三")], to: []).profiles.first)
+        let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "张三")], to: []).profiles.first)
         let pending = plan([.ziwei], people: [person], strict: true)
         store.pendingPlan = pending; store.showIntake = true
         XCTAssertFalse(store.confirmGroupIntake(profiles: [person], numbers: [], newProfileIDs: [person.id]))
@@ -195,7 +195,7 @@ final class FormIntakeTests: XCTestCase {
         var profile = try XCTUnwrap(reopened.profiles.first)
         XCTAssertEqual(profile.id, blank.id)
         XCTAssertEqual(profile.participantLabel, code)
-        XCTAssertTrue(profile.resolvedName.isEmpty)
+        XCTAssertTrue(profile.normalizedAlias.isEmpty)
         XCTAssertNil(reopened.selfProfileID)
         profile.alias = "朋友 A"
         reopened.saveProfile(profile)
@@ -216,7 +216,7 @@ final class FormIntakeTests: XCTestCase {
         XCTAssertEqual(store.defaultParticipants(for: pending).map(\.id), [anonymous.id])
     }
 
-    @MainActor func testAnonymousPairCanConfirmTarotWithoutBirthDataOrNames() throws {
+    @MainActor func testPairCanConfirmTarotWithoutBirthDataWithAnOptionalAlias() throws {
         let vault = try temporaryVault()
         let store = OracleStore(vault: vault, bootstrapCredential: false)
         let first = OracleProfile(), second = OracleProfile(alias: "同事")
@@ -228,7 +228,8 @@ final class FormIntakeTests: XCTestCase {
         XCTAssertEqual(pending.plan.participantNames, [first.participantLabel, "同事"])
         let restarted = OracleStore(vault: vault, bootstrapCredential: false)
         XCTAssertEqual(restarted.profiles.map(\.id), [first.id, second.id])
-        XCTAssertTrue(restarted.profiles.allSatisfy { $0.isAnonymousRecord == true })
+        XCTAssertEqual(restarted.profiles.first?.isAnonymousRecord, true)
+        XCTAssertNil(restarted.profiles.last?.isAnonymousRecord)
         XCTAssertNil(restarted.selfProfileID)
     }
 
@@ -264,7 +265,7 @@ final class FormIntakeTests: XCTestCase {
 
     @MainActor func testMixedSubmissionSkipsUnavailablePersonalMethodAndPreservesItsExplanation() async throws {
         let store = OracleStore(vault: try temporaryVault(), bootstrapCredential: false)
-        let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: "张三")], to: []).profiles.first)
+        let person = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: "张三")], to: []).profiles.first)
         store.pendingPlan = plan([.bazi, .xiaoliuren], people: [person])
         store.showIntake = true
         XCTAssertTrue(store.confirmGroupIntake(profiles: [person], numbers: [], castingProfile: castingSite()))

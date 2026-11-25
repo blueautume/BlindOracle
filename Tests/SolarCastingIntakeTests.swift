@@ -20,7 +20,7 @@ final class SolarCastingIntakeTests: XCTestCase {
 
     private func person(_ name: String, longitude: Double) -> OracleProfile {
         var profile = place(name + "的所在地", longitude: longitude)
-        profile.name = name; profile.sex = "男"
+        profile.alias = name; profile.sex = "男"
         profile.birthDate = Date(timeIntervalSince1970: 788_918_400)
         profile.birthTimeKnown = true; profile.birthTimeZoneID = "Asia/Shanghai"
         profile.birthDateText = "1995-01-01"; profile.birthTimeText = "08:30"
@@ -50,7 +50,7 @@ final class SolarCastingIntakeTests: XCTestCase {
         source.birthDate = Date(timeIntervalSince1970: 0)
         let result = CastingLocationDraft.applying(source, to: target)
         XCTAssertEqual(result.id, target.id)
-        XCTAssertEqual(result.name, target.name)
+        XCTAssertEqual(result.alias, target.alias)
         XCTAssertEqual(result.birthDate, target.birthDate)
         XCTAssertEqual(result.birthTimeText, target.birthTimeText)
         XCTAssertEqual(result.birthTimeZoneID, target.birthTimeZoneID)
@@ -99,7 +99,7 @@ final class SolarCastingIntakeTests: XCTestCase {
         XCTAssertNil(casting.currentDistrictCode)
         XCTAssertTrue(casting.currentPlace.isEmpty)
         XCTAssertNil(casting.birthDate)
-        XCTAssertTrue(casting.resolvedName.isEmpty)
+        XCTAssertTrue(casting.normalizedAlias.isEmpty)
         XCTAssertTrue(store.runs.isEmpty)
         XCTAssertFalse(store.canConfirmIntake)
         // A denied/failed GPS request therefore cannot silently use an old point.

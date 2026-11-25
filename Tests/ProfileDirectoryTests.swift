@@ -79,7 +79,7 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertEqual(profile.birthLongitude, nanshan.longitude)
 
         for (place, accepted) in [("Shenzhen", true), ("广东省深圳市南山区", true), ("Chaoyang District, Beijing", false)] {
-            let proposed = ProfileUpdate(id: profile.id, name: "Alex Chen", birthPlace: place,
+            let proposed = ProfileUpdate(id: profile.id, alias: "Alex Chen", birthPlace: place,
                                          birthLatitude: 39.9, birthLongitude: 116.4)
             let grounded = ProfileDirectory.groundedUpdates([proposed], in: scenario.question, profiles: [profile])
             XCTAssertEqual(grounded.first?.birthPlace, accepted ? scenario.canonicalPlace : nil, place)
@@ -108,16 +108,16 @@ final class ProfileDirectoryTests: XCTestCase {
         for scenario in scenarios {
             let question = "My name is Alex Chen. I was born on June 15, 1995, at 9:30 a.m. in \(scenario.original)."
             let parsed = ProfileDirectory.parseExplicitUpdates(in: question, profiles: [])
-            let original = try XCTUnwrap(parsed.first { $0.name == "Alex Chen" }, question)
+            let original = try XCTUnwrap(parsed.first { $0.alias == "Alex Chen" }, question)
             if let place = original.birthPlace {
                 XCTAssertTrue(place.contains(scenario.qualifier), "An invalid qualifier must not be silently discarded: \(question)")
             }
-            let profile = try XCTUnwrap(ProfileDirectory.applying(parsed, to: []).profiles.first { $0.resolvedName == "Alex Chen" })
+            let profile = try XCTUnwrap(ProfileDirectory.applying(parsed, to: []).profiles.first { $0.normalizedAlias == "Alex Chen" })
             XCTAssertNil(profile.birthDistrictCode, question)
             XCTAssertNil(profile.birthLatitude, question)
             XCTAssertNil(profile.birthLongitude, question)
 
-            let proposed = ProfileUpdate(id: profile.id, name: "Alex Chen", birthPlace: scenario.proposed)
+            let proposed = ProfileUpdate(id: profile.id, alias: "Alex Chen", birthPlace: scenario.proposed)
             let grounded = ProfileDirectory.groundedUpdates([proposed], in: question, profiles: [profile])
             for update in grounded {
                 if let place = update.birthPlace {
@@ -140,16 +140,16 @@ final class ProfileDirectoryTests: XCTestCase {
         for facts in relativesFacts {
             let question = "My name is Alex Chen. I was born on June 15, 1995. " + facts
             let parsed = ProfileDirectory.parseExplicitUpdates(in: question, profiles: [])
-            let alex = try XCTUnwrap(parsed.first { $0.name == "Alex Chen" }, question)
+            let alex = try XCTUnwrap(parsed.first { $0.alias == "Alex Chen" }, question)
             XCTAssertEqual(alex.birthDate, "1995-06-15", question)
             XCTAssertNil(alex.sex, question)
             XCTAssertNil(alex.birthTime, question)
             XCTAssertNil(alex.birthPlace, question)
-            let profile = try XCTUnwrap(ProfileDirectory.applying(parsed, to: []).profiles.first { $0.resolvedName == "Alex Chen" })
+            let profile = try XCTUnwrap(ProfileDirectory.applying(parsed, to: []).profiles.first { $0.normalizedAlias == "Alex Chen" })
             XCTAssertNil(profile.birthDistrictCode, question)
             XCTAssertNil(profile.birthLatitude, question)
             XCTAssertNil(profile.birthLongitude, question)
-            let wrongOwner = ProfileUpdate(id: profile.id, name: "Alex Chen", sex: "male", birthTime: "20:45",
+            let wrongOwner = ProfileUpdate(id: profile.id, alias: "Alex Chen", sex: "male", birthTime: "20:45",
                                            birthPlace: "广东省深圳市南山区")
             let grounded = ProfileDirectory.groundedUpdates([wrongOwner], in: question, profiles: [profile])
             XCTAssertTrue(grounded.allSatisfy { $0.sex == nil && $0.birthTime == nil && $0.birthPlace == nil }, question)
@@ -201,7 +201,7 @@ final class ProfileDirectoryTests: XCTestCase {
         let updates = ProfileDirectory.parseExplicitUpdates(in: question, profiles: [])
         XCTAssertEqual(updates.count, 1)
         let update = try XCTUnwrap(updates.first)
-        XCTAssertEqual(update.name, "Alex Chen")
+        XCTAssertEqual(update.alias, "Alex Chen")
         XCTAssertEqual(update.sex, "男")
         XCTAssertEqual(update.birthDate, "1995-06-15")
         XCTAssertEqual(update.birthTime, "09:30")
@@ -211,10 +211,10 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertNil(update.birthLatitude)
         XCTAssertNil(update.birthLongitude)
 
-        let proposed = ProfileUpdate(name: "Alex Chen", sex: "male", birthDate: "1995-06-15", birthTime: "09:30:00",
+        let proposed = ProfileUpdate(alias: "Alex Chen", sex: "male", birthDate: "1995-06-15", birthTime: "09:30:00",
                                      birthTimeZoneID: "Asia/Shanghai", birthPlace: "Shanghai", birthLatitude: 31.2304, birthLongitude: 121.4737)
         let grounded = try XCTUnwrap(ProfileDirectory.groundedUpdates([proposed], in: question, profiles: []).first)
-        XCTAssertEqual(grounded.name, "Alex Chen")
+        XCTAssertEqual(grounded.alias, "Alex Chen")
         XCTAssertEqual(grounded.sex, "male")
         XCTAssertEqual(grounded.birthDate, "1995-06-15")
         XCTAssertEqual(grounded.birthTime, "09:30:00")
@@ -237,7 +237,7 @@ final class ProfileDirectoryTests: XCTestCase {
     func testEnglishLabeledBirthDateRetainsItsFollowingClock() throws {
         let text = "Alex Chen, birth date: June 15, 1995 at 8:30 PM"
         let update = try XCTUnwrap(ProfileDirectory.parseExplicitUpdates(in: text, profiles: []).first)
-        XCTAssertEqual(update.name, "Alex Chen")
+        XCTAssertEqual(update.alias, "Alex Chen")
         XCTAssertEqual(update.birthDate, "1995-06-15")
         XCTAssertEqual(update.birthTime, "20:30")
     }
@@ -253,11 +253,11 @@ final class ProfileDirectoryTests: XCTestCase {
 
     func testEnglishBirthStatementDoesNotBorrowAnUnnamedFriendsPlace() throws {
         let text = "My name is Alex Chen. I was born on June 15, 1995, at 9:30 a.m.; my friend was born in Beijing."
-        let update = try XCTUnwrap(ProfileDirectory.parseExplicitUpdates(in: text, profiles: []).first { $0.name == "Alex Chen" })
+        let update = try XCTUnwrap(ProfileDirectory.parseExplicitUpdates(in: text, profiles: []).first { $0.alias == "Alex Chen" })
         XCTAssertEqual(update.birthDate, "1995-06-15")
         XCTAssertEqual(update.birthTime, "09:30")
         XCTAssertNil(update.birthPlace)
-        let proposed = ProfileUpdate(name: "Alex Chen", birthDate: "1995-06-15", birthTime: "09:30", birthPlace: "Beijing")
+        let proposed = ProfileUpdate(alias: "Alex Chen", birthDate: "1995-06-15", birthTime: "09:30", birthPlace: "Beijing")
         let grounded = try XCTUnwrap(ProfileDirectory.groundedUpdates([proposed], in: text, profiles: []).first)
         XCTAssertEqual(grounded.birthDate, "1995-06-15")
         XCTAssertEqual(grounded.birthTime, "09:30")
@@ -268,12 +268,12 @@ final class ProfileDirectoryTests: XCTestCase {
         for (speaker, other) in [("Alex Chen", "Bob Smith"), ("Bob Smith", "Alex Chen")] {
             let text = "My name is \(speaker). \(other), birth date: June 15, 1995. I’m female. I was born on July 20, 1996, at 8:30 p.m. in Beijing."
             let updates = ProfileDirectory.parseExplicitUpdates(in: text, profiles: [])
-            let update = try XCTUnwrap(updates.first { $0.name == other })
+            let update = try XCTUnwrap(updates.first { $0.alias == other })
             XCTAssertEqual(update.birthDate, "1995-06-15", other)
             XCTAssertNil(update.sex, other)
             XCTAssertNil(update.birthTime, other)
             XCTAssertNil(update.birthPlace, other)
-            let wrongOwner = ProfileUpdate(name: other, sex: "female", birthDate: "1996-07-20", birthTime: "20:30", birthPlace: "Beijing")
+            let wrongOwner = ProfileUpdate(alias: other, sex: "female", birthDate: "1996-07-20", birthTime: "20:30", birthPlace: "Beijing")
             let grounded = ProfileDirectory.groundedUpdates([wrongOwner], in: text, profiles: [])
             XCTAssertTrue(grounded.allSatisfy {
                 $0.sex == nil && $0.birthDate == nil && $0.birthTime == nil && $0.birthPlace == nil
@@ -289,11 +289,11 @@ final class ProfileDirectoryTests: XCTestCase {
         ] {
             let text = "My name is Alex Chen. " + fact
             let updates = ProfileDirectory.parseExplicitUpdates(in: text, profiles: [])
-            let update = try XCTUnwrap(updates.first { $0.name == "Alex Chen" }, fact)
+            let update = try XCTUnwrap(updates.first { $0.alias == "Alex Chen" }, fact)
             XCTAssertNil(update.birthDate, fact)
             XCTAssertNil(update.birthTime, fact)
             XCTAssertNil(update.birthPlace, fact)
-            let proposal = ProfileUpdate(name: "Alex Chen", birthDate: "1995-06-15", birthTime: "09:30", birthPlace: "Shanghai")
+            let proposal = ProfileUpdate(alias: "Alex Chen", birthDate: "1995-06-15", birthTime: "09:30", birthPlace: "Shanghai")
             let grounded = ProfileDirectory.groundedUpdates([proposal], in: text, profiles: [])
             XCTAssertTrue(grounded.allSatisfy { $0.birthDate == nil && $0.birthTime == nil && $0.birthPlace == nil }, fact)
         }
@@ -312,21 +312,21 @@ final class ProfileDirectoryTests: XCTestCase {
     func testEnglishBirthFactsStayWithTheNamedPerson() throws {
         let text = "My name is Alex Chen. Bob Smith was born on June 15, 1995, at 9:30 a.m. in Shanghai, China."
         let updates = ProfileDirectory.parseExplicitUpdates(in: text, profiles: [])
-        let alex = try XCTUnwrap(updates.first { $0.name == "Alex Chen" })
-        let bob = try XCTUnwrap(updates.first { $0.name == "Bob Smith" })
+        let alex = try XCTUnwrap(updates.first { $0.alias == "Alex Chen" })
+        let bob = try XCTUnwrap(updates.first { $0.alias == "Bob Smith" })
         XCTAssertNil(alex.birthDate)
         XCTAssertNil(alex.birthTime)
         XCTAssertNil(alex.birthPlace)
         XCTAssertEqual(bob.birthDate, "1995-06-15")
         XCTAssertEqual(bob.birthTime, "09:30")
         XCTAssertEqual(bob.birthPlace, "Shanghai")
-        let wrongOwner = ProfileUpdate(name: "Alex Chen", birthDate: "1995-06-15", birthTime: "09:30", birthPlace: "Shanghai")
+        let wrongOwner = ProfileUpdate(alias: "Alex Chen", birthDate: "1995-06-15", birthTime: "09:30", birthPlace: "Shanghai")
         let grounded = ProfileDirectory.groundedUpdates([wrongOwner], in: text, profiles: [])
         XCTAssertTrue(grounded.allSatisfy { $0.birthDate == nil && $0.birthTime == nil && $0.birthPlace == nil })
     }
 
     func testColloquialReplacementRecognizesTheExactSavedPerson() {
-        var person = OracleProfile(); person.name = "李岚"
+        var person = OracleProfile(); person.alias = "李岚"
         XCTAssertEqual(ProfileDirectory.referencedNames(in: "换成李岚，看看她的工作", profiles: [person]), ["李岚"])
         XCTAssertTrue(ProfileDirectory.referencedNames(in: "换成李岚青，看看她的工作", profiles: [person]).isEmpty)
     }
@@ -341,8 +341,8 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testPossessiveReferenceSelectsTheNamedColleagueInsteadOfTheOwner() {
-        var chen = OracleProfile(); chen.name = "陈平"
-        var colleague = OracleProfile(); colleague.name = "王安"
+        var chen = OracleProfile(); chen.alias = "陈平"
+        var colleague = OracleProfile(); colleague.alias = "王安"
         let text = "帮我看看陈平的同事王安的工作"
         let references = ProfileDirectory.participantReferences(in: text, profiles: [chen, colleague])
         XCTAssertEqual(references.included, ["王安"])
@@ -351,7 +351,7 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testNegatedBirthDateIsNotStoredAndActualCorrectionIsUsed() {
-        var person = OracleProfile(); person.name = "陈平"
+        var person = OracleProfile(); person.alias = "陈平"
         let profiles = [person]
         XCTAssertTrue(ProfileDirectory.parseExplicitUpdates(in: "陈平不是1995年1月2日出生的", profiles: profiles).isEmpty)
         let updates = ProfileDirectory.parseExplicitUpdates(in: "陈平不是1995年1月2日出生，是1994年2月3日出生", profiles: profiles)
@@ -359,12 +359,12 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testNamedReadingQuestionDoesNotAttachTheSpeakersBirthdayToThatPerson() {
-        var person = OracleProfile(); person.name = "陈平"
-        var speaker = OracleProfile(); speaker.name = "王安"
+        var person = OracleProfile(); person.alias = "陈平"
+        var speaker = OracleProfile(); speaker.alias = "王安"
         let text = "陈平工作怎么样？我的生日是1990年1月2日"
         let profiles = [person, speaker]
         XCTAssertTrue(ProfileDirectory.parseExplicitUpdates(in: text, profiles: profiles).isEmpty)
-        let misleading = ProfileUpdate(id: person.id, name: "陈平", birthDate: "1990-01-02")
+        let misleading = ProfileUpdate(id: person.id, alias: "陈平", birthDate: "1990-01-02")
         XCTAssertTrue(ProfileDirectory.groundedUpdates([misleading], in: text, profiles: profiles, contextIDs: [person.id]).isEmpty)
         let owned = ProfileDirectory.explicitSelfUpdates(in: text, profiles: profiles, selfProfileID: speaker.id)
         XCTAssertEqual(owned.map(\.id), [speaker.id])
@@ -375,15 +375,15 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testContextGroundsSelfBirthdayOnlyToTheSuppliedOwner() {
-        var other = OracleProfile(); other.name = "张三"
-        var own = OracleProfile(); own.name = "李四"
+        var other = OracleProfile(); other.alias = "张三"
+        var own = OracleProfile(); own.alias = "李四"
         let statement = "我的生日是1991年2月3日"
         let profiles = [other, own]
         XCTAssertTrue(ProfileDirectory.hasExplicitSelfFacts(in: statement))
         XCTAssertTrue(ProfileDirectory.hasExplicitSelfFacts(in: "张三的工作怎么样？我的生日是1991年2月3日"))
         XCTAssertFalse(ProfileDirectory.hasExplicitSelfFacts(in: "帮我补一下生日"))
         XCTAssertFalse(ProfileDirectory.hasExplicitSelfFacts(in: "我朋友的生日是1991年2月3日"))
-        let wrong = ProfileUpdate(id: other.id, name: other.resolvedName, birthDate: "1991-02-03")
+        let wrong = ProfileUpdate(id: other.id, alias: other.normalizedAlias, birthDate: "1991-02-03")
         XCTAssertTrue(ProfileDirectory.groundedUpdates([wrong], in: statement, profiles: profiles, contextIDs: [own.id]).isEmpty)
         let correct = ProfileDirectory.groundedUpdates([ProfileUpdate(birthDate: "1991-02-03")], in: statement, profiles: profiles, contextIDs: [own.id])
         XCTAssertEqual(correct.map(\.id), [own.id])
@@ -391,29 +391,27 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertTrue(ProfileDirectory.groundedUpdates([ProfileUpdate(birthDate: "1991-02-03")], in: statement, profiles: profiles).isEmpty)
     }
 
-    func testPenNameQuestionReferencesTheExactSavedName() {
-        var profile = OracleProfile(); profile.name = "周文"
-        let question = "周文这个名字当笔名怎么样？只用姓名五格。"
+    func testQuestionReferencesTheExactSavedAlias() {
+        let profile = OracleProfile(alias: "周文")
+        let question = "用塔罗看看周文的工作安排。"
         XCTAssertEqual(ProfileDirectory.participantReferences(in: question, profiles: [profile]).included, ["周文"])
         XCTAssertTrue(ProfileDirectory.isAffirmativeParticipantReference("周文", in: question, profiles: []))
-        XCTAssertTrue(ProfileDirectory.participantReferences(in: "周文涛这个名字当笔名怎么样？", profiles: [profile]).included.isEmpty)
+        XCTAssertTrue(ProfileDirectory.participantReferences(in: "用塔罗看看周文涛的工作安排。", profiles: [profile]).included.isEmpty)
         XCTAssertTrue(ProfileDirectory.parseExplicitUpdates(in: question, profiles: [profile]).isEmpty)
-        XCTAssertTrue(ProfileDirectory.parseExplicitUpdates(in: "只用姓名五格", profiles: []).isEmpty)
-        for declaration in ["姓名周文", "姓名：周文"] {
-            XCTAssertEqual(ProfileDirectory.parseExplicitUpdates(in: declaration, profiles: []).map(\.name), ["周文"])
+        for declaration in ["代称周文", "代称：周文"] {
+            XCTAssertEqual(ProfileDirectory.parseExplicitUpdates(in: declaration, profiles: []).map(\.alias), ["周文"])
         }
     }
     private func person(_ name: String, date: String = "1990-01-02", time: String = "08:30", zone: String = "Asia/Shanghai", sex: String = "男") throws -> OracleProfile {
-        let result = ProfileDirectory.applying([ProfileUpdate(name: name, sex: sex, birthDate: date, birthTime: time, birthTimeZoneID: zone, birthPlace: "北京")], to: [])
+        let result = ProfileDirectory.applying([ProfileUpdate(alias: name, sex: sex, birthDate: date, birthTime: time, birthTimeZoneID: zone, birthPlace: "北京")], to: [])
         XCTAssertTrue(result.issues.isEmpty)
         return try XCTUnwrap(result.profiles.first)
     }
 
     func testNamedPartialUpdatePreservesAllUnprovidedFacts() throws {
         var original = try person("张三")
-        original.familyName = "张"; original.givenName = "三"; original.displayName = "旧称呼"
         original.birthLatitude = 39.9; original.birthLongitude = 116.4
-        let result = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthPlace: "上海")], to: [original])
+        let result = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthPlace: "上海")], to: [original])
         let updated = try XCTUnwrap(result.profiles.first)
         XCTAssertEqual(result.appliedIDs, [original.id])
         XCTAssertEqual(updated.id, original.id)
@@ -423,24 +421,19 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertEqual(updated.birthTimeKnown, original.birthTimeKnown)
         XCTAssertEqual(updated.birthTimeZoneID, original.birthTimeZoneID)
         XCTAssertEqual(updated.sex, original.sex)
-        XCTAssertEqual(updated.familyName, original.familyName)
-        XCTAssertEqual(updated.givenName, original.givenName)
-        XCTAssertEqual(updated.displayName, original.displayName)
+        XCTAssertEqual(updated.alias, original.alias)
         XCTAssertEqual(updated.birthLatitude, original.birthLatitude)
         XCTAssertEqual(updated.birthLongitude, original.birthLongitude)
         XCTAssertEqual(updated.birthPlace, "上海")
-        let renamed = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(id: original.id, name: "张小明")], to: [original]).profiles.first)
-        XCTAssertEqual(renamed.resolvedName, "张小明")
-        XCTAssertEqual(renamed.familyName, "")
-        XCTAssertEqual(renamed.givenName, "")
-        XCTAssertTrue(renamed.unknownFields.isSuperset(of: [.surname, .givenName]))
+        let renamed = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(id: original.id, alias: "张小明")], to: [original]).profiles.first)
+        XCTAssertEqual(renamed.normalizedAlias, "张小明")
         XCTAssertEqual(renamed.birthDate, original.birthDate)
     }
 
     func testNameOnlyCreatesNamedRecordWithExplicitlyUnknownBirthFacts() throws {
-        let result = ProfileDirectory.applying([ProfileUpdate(name: "张三")], to: [])
+        let result = ProfileDirectory.applying([ProfileUpdate(alias: "张三")], to: [])
         let profile = try XCTUnwrap(result.profiles.first)
-        XCTAssertEqual(profile.resolvedName, "张三")
+        XCTAssertEqual(profile.normalizedAlias, "张三")
         XCTAssertNil(profile.birthDate)
         XCTAssertNil(profile.birthDateText)
         XCTAssertNil(profile.birthTimeText)
@@ -451,7 +444,7 @@ final class ProfileDirectoryTests: XCTestCase {
 
     func testUnknownBirthTimeAndZoneOverrideConflictingPatchWithoutErasingDate() throws {
         let original = try person("张三")
-        let patch = ProfileUpdate(name: "张三", birthTime: "09:00", birthTimeZoneID: "Asia/Shanghai", unknownFields: [.birthTime, .birthTimeZone])
+        let patch = ProfileUpdate(alias: "张三", birthTime: "09:00", birthTimeZoneID: "Asia/Shanghai", unknownFields: [.birthTime, .birthTimeZone])
         let updated = try XCTUnwrap(ProfileDirectory.applying([patch], to: [original]).profiles.first)
         XCTAssertEqual(updated.birthDateText, "1990-01-02")
         XCTAssertNil(updated.birthTimeText)
@@ -464,7 +457,7 @@ final class ProfileDirectoryTests: XCTestCase {
     func testDuplicateNameRequiresSpecificIDAndResolutionReportsAmbiguity() throws {
         let first = try person("张三")
         let second = try person("张三", date: "1992-03-04")
-        let rejected = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthPlace: "深圳")], to: [first, second])
+        let rejected = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthPlace: "深圳")], to: [first, second])
         XCTAssertEqual(rejected.profiles, [first, second])
         XCTAssertTrue(rejected.appliedIDs.isEmpty)
         XCTAssertEqual(rejected.issues.first?.kind, .ambiguousName)
@@ -478,18 +471,31 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertEqual(selected.appliedIDs, [second.id])
     }
 
-    func testLegacyFullNameAndDisplayNameResolveWithoutCreatingAnotherRecord() throws {
-        var fullName = OracleProfile(); fullName.familyName = "王"; fullName.givenName = "小明"
-        var displayName = OracleProfile(); displayName.displayName = "李四"
-        let result = ProfileDirectory.applying([ProfileUpdate(name: "王小明", sex: "男"), ProfileUpdate(name: "李四", sex: "女")], to: [fullName, displayName])
-        XCTAssertEqual(result.profiles.map(\.id), [fullName.id, displayName.id])
-        XCTAssertEqual(ProfileDirectory.resolve(names: ["王小明", "李四", "王小明"], in: result.profiles).ids, [fullName.id, displayName.id])
+    func testLegacyProfileNamesMigrateToOneAliasAndAreNotEncodedAgain() throws {
+        let baseline = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(OracleProfile())) as? [String: Any])
+        let samples: [([String: String], String)] = [
+            (["name": "旧姓名", "alias": "既有代称", "displayName": "旧备注"], "既有代称"),
+            (["familyName": "王", "givenName": "小明"], "王小明"),
+            (["displayName": "李四"], "李四")
+        ]
+        for (legacy, expected) in samples {
+            let payload = baseline.merging(legacy) { _, stored in stored }
+            let decoded = try JSONDecoder().decode(OracleProfile.self, from: JSONSerialization.data(withJSONObject: payload))
+            XCTAssertEqual(decoded.participantLabel, expected)
+            let renamed = try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: expected, sex: "男")], to: [decoded]).profiles.first)
+            XCTAssertEqual(renamed.id, decoded.id)
+            let rewritten = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any])
+            XCTAssertEqual(rewritten["alias"] as? String, expected)
+            for key in ["name", "familyName", "givenName", "displayName"] {
+                XCTAssertNil(rewritten[key], key)
+            }
+        }
     }
 
     func testNamelessPlaceholderAndUnknownIDNeverCreateAnUnidentifiedPerson() {
         let result = ProfileDirectory.applying([
-            ProfileUpdate(birthDate: "1990-01-02"), ProfileUpdate(name: "本人"),
-            ProfileUpdate(id: UUID(), name: "张三", birthDate: "1990-01-02")
+            ProfileUpdate(birthDate: "1990-01-02"), ProfileUpdate(alias: "本人"),
+            ProfileUpdate(id: UUID(), alias: "张三", birthDate: "1990-01-02")
         ], to: [])
         XCTAssertTrue(result.profiles.isEmpty)
         XCTAssertEqual(result.issues.map(\.kind), [.missingName, .missingName, .unknownID])
@@ -500,16 +506,15 @@ final class ProfileDirectoryTests: XCTestCase {
         var profile = OracleProfile(id: id, isAnonymousRecord: true)
         XCTAssertEqual(profile.anonymousCode, "0042")
         XCTAssertEqual(profile.participantLabel, "0042")
-        XCTAssertTrue(profile.resolvedName.isEmpty)
-        XCTAssertTrue(ProfileDirectory.resolve(names: ["0042"], in: [profile]).ids.isEmpty)
+        XCTAssertTrue(profile.normalizedAlias.isEmpty)
+        XCTAssertEqual(ProfileDirectory.resolve(names: ["0042"], in: [profile]).ids, [id])
         profile.alias = "  小满  "
         XCTAssertEqual(profile.participantLabel, "小满")
-        XCTAssertTrue(profile.resolvedName.isEmpty)
-        profile.alias = ""
-        profile.displayName = "旧姓名"
+        XCTAssertEqual(profile.normalizedAlias, "小满")
+        profile.alias = nil
         let decoded = try JSONDecoder().decode(OracleProfile.self, from: JSONEncoder().encode(profile))
         XCTAssertEqual(decoded.anonymousCode, "0042")
-        XCTAssertEqual(decoded.participantLabel, "旧姓名")
+        XCTAssertEqual(decoded.participantLabel, "0042")
         XCTAssertEqual(decoded.isAnonymousRecord, true)
     }
 
@@ -536,11 +541,9 @@ final class ProfileDirectoryTests: XCTestCase {
     func testClearedOptionalFieldsStayClearedWhenRestoringCachedDraft() throws {
         var saved = try person("张三")
         saved.alias = "小满"
-        saved.familyName = "张"; saved.givenName = "三"
         saved.birthDistrictCode = "110101"
         saved.birthLatitude = 39.9; saved.birthLongitude = 116.4
-        var draft = ProfileDirectory.clearingFields([.birthDate, .birthPlace, .surname, .gender], in: saved)
-        draft.alias = ""
+        let draft = ProfileDirectory.clearingFields([.birthDate, .birthPlace, .alias, .gender], in: saved)
         let restored = ProfileDirectory.restoringKnownFields(in: draft, from: saved)
         XCTAssertNil(restored.birthDate)
         XCTAssertNil(restored.birthDateText)
@@ -550,11 +553,10 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertNil(restored.birthDistrictCode)
         XCTAssertNil(restored.birthLatitude)
         XCTAssertNil(restored.birthLongitude)
-        XCTAssertEqual(restored.familyName, "")
-        XCTAssertEqual(restored.givenName, "三")
+        XCTAssertNil(restored.alias)
         XCTAssertEqual(restored.sex, "未提供")
-        XCTAssertEqual(restored.participantLabel, "张三")
-        XCTAssertTrue(restored.declaredUnknownFields?.isSuperset(of: [.birthDate, .birthPlace, .birthCoordinates, .surname, .gender]) == true)
+        XCTAssertEqual(restored.participantLabel, saved.anonymousCode)
+        XCTAssertTrue(restored.declaredUnknownFields?.isSuperset(of: [.birthDate, .birthPlace, .birthCoordinates, .alias, .gender]) == true)
         let timeCleared = ProfileDirectory.clearingFields([.birthTime], in: saved)
         XCTAssertEqual(timeCleared.birthDateText, saved.birthDateText)
         XCTAssertNil(timeCleared.birthTimeText)
@@ -566,7 +568,7 @@ final class ProfileDirectoryTests: XCTestCase {
         let updates = ProfileDirectory.explicitSelfUpdates(in: "我的生日是1990年1月2日。陈平的生日是1992年8月3日。",
             profiles: [person], selfProfileID: person.id)
         XCTAssertEqual(updates.map(\.id), [person.id])
-        XCTAssertNil(updates.first?.name)
+        XCTAssertNil(updates.first?.alias)
         let merged = ProfileDirectory.applying(updates, to: [person])
         let updated = try XCTUnwrap(merged.profiles.first)
         XCTAssertTrue(merged.issues.isEmpty)
@@ -641,7 +643,7 @@ final class ProfileDirectoryTests: XCTestCase {
     func testOfflineParserSeparatesTwoNamedPeopleAndDoesNotInferBirthTimeOrZone() throws {
         let text = "张三，男，1995年1月2日出生；李四，女，1996年3月4日出生"
         let patches = ProfileDirectory.parseExplicitUpdates(in: text, profiles: [])
-        XCTAssertEqual(patches.map(\.name), ["张三", "李四"])
+        XCTAssertEqual(patches.map(\.alias), ["张三", "李四"])
         XCTAssertEqual(patches.map(\.birthDate), ["1995-01-02", "1996-03-04"])
         XCTAssertEqual(patches.map(\.sex), ["男", "女"])
         XCTAssertTrue(patches.allSatisfy { $0.birthTime == nil && $0.birthTimeZoneID == nil && $0.birthPlace == nil })
@@ -666,7 +668,7 @@ final class ProfileDirectoryTests: XCTestCase {
     func testUnknownClausesDoNotBecomeFictitiousPeopleAndPronounsDoNotLocateProfiles() throws {
         let patches = ProfileDirectory.parseExplicitUpdates(in: "张三出生于1990年1月2日，时间不确定，时区不确定", profiles: [])
         XCTAssertEqual(patches.count, 1)
-        XCTAssertEqual(patches.first?.name, "张三")
+        XCTAssertEqual(patches.first?.alias, "张三")
         XCTAssertEqual(Set(patches.first?.unknownFields ?? []), Set([.birthTime, .birthTimeZone]))
         let existing = try person("张三")
         XCTAssertTrue(ProfileDirectory.parseExplicitUpdates(in: "他出生时间09:00", profiles: [existing]).isEmpty)
@@ -674,12 +676,12 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testTimeCanArriveBeforeBirthdayAndLaterTimezoneKeepsWallClockText() throws {
-        let first = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthTime: "08:30")], to: [])
+        let first = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthTime: "08:30")], to: [])
         XCTAssertNil(first.profiles.first?.birthDate)
         XCTAssertEqual(first.profiles.first?.birthTimeText, "08:30")
-        let dated = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthDate: "1990-01-02")], to: first.profiles)
+        let dated = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthDate: "1990-01-02")], to: first.profiles)
         let anchored = try XCTUnwrap(dated.profiles.first?.birthDate)
-        let zoned = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthTimeZoneID: "Asia/Shanghai")], to: dated.profiles)
+        let zoned = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthTimeZoneID: "Asia/Shanghai")], to: dated.profiles)
         let profile = try XCTUnwrap(zoned.profiles.first)
         XCTAssertEqual(profile.birthDateText, "1990-01-02")
         XCTAssertEqual(profile.birthTimeText, "08:30")
@@ -688,18 +690,18 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testUnrelatedLegacyUpdateDoesNotRebuildAmbiguousDaylightSavingInstant() throws {
-        var legacy = OracleProfile(); legacy.displayName = "张三"; legacy.birthTimeZoneID = "America/New_York"
+        var legacy = OracleProfile(); legacy.alias = "张三"; legacy.birthTimeZoneID = "America/New_York"
         legacy.birthDate = ISO8601DateFormatter().date(from: "2020-11-01T01:30:00-05:00")
-        let result = ProfileDirectory.applying([ProfileUpdate(name: "张三", sex: "女")], to: [legacy])
+        let result = ProfileDirectory.applying([ProfileUpdate(alias: "张三", sex: "女")], to: [legacy])
         XCTAssertEqual(result.profiles.first?.birthDate, legacy.birthDate)
         XCTAssertEqual(result.profiles.first?.birthTimeZoneID, legacy.birthTimeZoneID)
         XCTAssertNil(result.profiles.first?.birthDateText)
         XCTAssertNil(result.profiles.first?.birthTimeText)
-        let invalid = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthDate: "2020-02-30")], to: [legacy])
+        let invalid = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthDate: "2020-02-30")], to: [legacy])
         XCTAssertEqual(invalid.profiles.first?.birthDate, legacy.birthDate)
         XCTAssertNil(invalid.profiles.first?.birthDateText)
-        var oldEmpty = OracleProfile(); oldEmpty.displayName = "李四"
-        let birthdayOnly = ProfileDirectory.applying([ProfileUpdate(name: "李四", birthDate: "1990-01-02")], to: [oldEmpty])
+        var oldEmpty = OracleProfile(); oldEmpty.alias = "李四"
+        let birthdayOnly = ProfileDirectory.applying([ProfileUpdate(alias: "李四", birthDate: "1990-01-02")], to: [oldEmpty])
         XCTAssertFalse(try XCTUnwrap(birthdayOnly.profiles.first).birthTimeKnown)
         XCTAssertNil(birthdayOnly.profiles.first?.birthTimeText)
         XCTAssertTrue(birthdayOnly.profiles.first?.unknownFields.contains(.birthTime) == true)
@@ -707,11 +709,11 @@ final class ProfileDirectoryTests: XCTestCase {
 
     func testInvalidCalendarValuesAndNonexistentLocalTimePreserveKnownBirthFacts() throws {
         let original = try person("张三", date: "2020-01-02", zone: "America/New_York")
-        let invalid = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthDate: "2020-02-30", birthTime: "25:00", birthTimeZoneID: "Not/AZone")], to: [original])
+        let invalid = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthDate: "2020-02-30", birthTime: "25:00", birthTimeZoneID: "Not/AZone")], to: [original])
         XCTAssertEqual(invalid.profiles.first?.birthDate, original.birthDate)
         XCTAssertEqual(invalid.profiles.first?.birthTimeZoneID, original.birthTimeZoneID)
         XCTAssertEqual(invalid.issues.count, 3)
-        let gap = ProfileDirectory.applying([ProfileUpdate(name: "张三", birthDate: "2020-03-08", birthTime: "02:30")], to: [original])
+        let gap = ProfileDirectory.applying([ProfileUpdate(alias: "张三", birthDate: "2020-03-08", birthTime: "02:30")], to: [original])
         XCTAssertEqual(gap.profiles.first?.birthDate, original.birthDate)
         XCTAssertEqual(gap.profiles.first?.birthDateText, original.birthDateText)
         XCTAssertEqual(gap.profiles.first?.birthTimeText, original.birthTimeText)
@@ -721,8 +723,8 @@ final class ProfileDirectoryTests: XCTestCase {
     func testModelGroundingDropsInferredDefaultsAndOtherPersonsFacts() throws {
         let people = [try person("张三"), try person("李四", sex: "女")]
         let proposed = [
-            ProfileUpdate(id: people[0].id, name: "张三", sex: "男", birthDate: "1996-03-04", birthTime: "09:00", birthTimeZoneID: "Asia/Shanghai", birthPlace: "北京"),
-            ProfileUpdate(id: people[1].id, name: "李四", sex: "女", birthDate: "1996-03-04", birthTimeZoneID: "Asia/Shanghai", unknownFields: [.birthTime, .birthDate])
+            ProfileUpdate(id: people[0].id, alias: "张三", sex: "男", birthDate: "1996-03-04", birthTime: "09:00", birthTimeZoneID: "Asia/Shanghai", birthPlace: "北京"),
+            ProfileUpdate(id: people[1].id, alias: "李四", sex: "女", birthDate: "1996-03-04", birthTimeZoneID: "Asia/Shanghai", unknownFields: [.birthTime, .birthDate])
         ]
         let text = "张三出生时间09:00；李四出生日期1996-03-04，时间不确定"
         let grounded = ProfileDirectory.groundedUpdates(proposed, in: text, profiles: people)
@@ -736,7 +738,7 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertEqual(grounded[1].unknownFields, [.birthTime])
         XCTAssertNil(grounded[1].sex)
         XCTAssertNil(grounded[1].birthTimeZoneID)
-        let seconds = ProfileDirectory.groundedUpdates([ProfileUpdate(name: "张三", birthTime: "09:00:00")], in: "张三出生时间09:00", profiles: people)
+        let seconds = ProfileDirectory.groundedUpdates([ProfileUpdate(alias: "张三", birthTime: "09:00:00")], in: "张三出生时间09:00", profiles: people)
         XCTAssertEqual(seconds.first?.birthTime, "09:00:00")
     }
 
@@ -751,7 +753,7 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertNil(one.first?.sex)
         XCTAssertTrue(ProfileDirectory.groundedUpdates(proposed, in: text, profiles: [first, second], contextIDs: [first.id, second.id]).isEmpty)
         let duplicate = try person("张三", date: "1992-03-04")
-        let guessed = ProfileDirectory.groundedUpdates([ProfileUpdate(id: first.id, name: "张三", birthTime: "08:30")], in: "张三出生时间08:30", profiles: [first, duplicate])
+        let guessed = ProfileDirectory.groundedUpdates([ProfileUpdate(id: first.id, alias: "张三", birthTime: "08:30")], in: "张三出生时间08:30", profiles: [first, duplicate])
         XCTAssertNil(guessed.first?.id)
         XCTAssertEqual(ProfileDirectory.applying(guessed, to: [first, duplicate]).issues.first?.kind, .ambiguousName)
     }
@@ -765,9 +767,9 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testPatchBatchAndNameLengthAreBounded() {
-        let many = (0..<30).map { ProfileUpdate(name: "Person \($0)") }
+        let many = (0..<30).map { ProfileUpdate(alias: "Person \($0)") }
         XCTAssertEqual(ProfileDirectory.applying(many, to: []).profiles.count, 20)
-        XCTAssertTrue(ProfileDirectory.applying([ProfileUpdate(name: String(repeating: "张", count: 81))], to: []).profiles.isEmpty)
+        XCTAssertTrue(ProfileDirectory.applying([ProfileUpdate(alias: String(repeating: "张", count: 81))], to: []).profiles.isEmpty)
     }
 
     func testReferencedNamesPreferCompleteLongNameAndDoNotSelectItsShortPrefix() throws {
@@ -778,8 +780,8 @@ final class ProfileDirectoryTests: XCTestCase {
         let parsed = ProfileDirectory.parseExplicitUpdates(in: "李四海出生日期1992-03-04", profiles: people)
         XCTAssertEqual(parsed.count, 1)
         XCTAssertEqual(parsed.first?.id, long.id)
-        XCTAssertEqual(parsed.first?.name, "李四海")
-        let grounded = ProfileDirectory.groundedUpdates([ProfileUpdate(id: short.id, name: "李四", birthDate: "1992-03-04")], in: "李四海出生日期1992-03-04", profiles: people)
+        XCTAssertEqual(parsed.first?.alias, "李四海")
+        let grounded = ProfileDirectory.groundedUpdates([ProfileUpdate(id: short.id, alias: "李四", birthDate: "1992-03-04")], in: "李四海出生日期1992-03-04", profiles: people)
         XCTAssertTrue(grounded.isEmpty)
     }
 
@@ -789,21 +791,21 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertEqual(ProfileDirectory.referencedNames(in: "李四的工作如何，李四和朋友一起创业", profiles: [short]), ["李四"])
         let parsed = ProfileDirectory.parseExplicitUpdates(in: "李四海1992-03-04，男", profiles: [short])
         XCTAssertEqual(parsed.count, 1)
-        XCTAssertEqual(parsed.first?.name, "李四海")
+        XCTAssertEqual(parsed.first?.alias, "李四海")
         XCTAssertNil(parsed.first?.id)
         let merged = ProfileDirectory.applying(parsed, to: [short])
         XCTAssertEqual(merged.profiles.first, short)
-        XCTAssertEqual(merged.profiles.last?.resolvedName, "李四海")
-        let grounded = ProfileDirectory.groundedUpdates([ProfileUpdate(id: short.id, name: "李四", birthDate: "1992-03-04")], in: "李四海1992-03-04，男", profiles: [short])
+        XCTAssertEqual(merged.profiles.last?.normalizedAlias, "李四海")
+        let grounded = ProfileDirectory.groundedUpdates([ProfileUpdate(id: short.id, alias: "李四", birthDate: "1992-03-04")], in: "李四海1992-03-04，男", profiles: [short])
         XCTAssertTrue(grounded.isEmpty)
     }
 
     func testBareSingleAIExtractedNameSavesIdentityWithoutInventedBirthFacts() throws {
-        let proposed = [ProfileUpdate(name: "张三", sex: "男", birthDate: "1990-01-01", birthTime: "08:00", birthTimeZoneID: "Asia/Shanghai")]
+        let proposed = [ProfileUpdate(alias: "张三", sex: "男", birthDate: "1990-01-01", birthTime: "08:00", birthTimeZoneID: "Asia/Shanghai")]
         let grounded = ProfileDirectory.groundedUpdates(proposed, in: "  张三  ", profiles: [])
-        XCTAssertEqual(grounded, [ProfileUpdate(name: "张三")])
+        XCTAssertEqual(grounded, [ProfileUpdate(alias: "张三")])
         let saved = try XCTUnwrap(ProfileDirectory.applying(grounded, to: []).profiles.first)
-        XCTAssertEqual(saved.resolvedName, "张三")
+        XCTAssertEqual(saved.normalizedAlias, "张三")
         XCTAssertNil(saved.birthDate)
         XCTAssertEqual(saved.sex, "未提供")
         XCTAssertTrue(saved.unknownFields.isSuperset(of: [.birthDate, .birthTime, .birthTimeZone, .gender]))
@@ -811,28 +813,28 @@ final class ProfileDirectoryTests: XCTestCase {
     }
 
     func testBareTwoAIExtractedNamesSaveSeparatelyWithoutDefaultDatesOrSex() {
-        let proposed = [ProfileUpdate(name: "张三", sex: "男", birthDate: "1990-01-01"),
-                        ProfileUpdate(name: "李四", sex: "女", birthDate: "1992-01-01")]
+        let proposed = [ProfileUpdate(alias: "张三", sex: "男", birthDate: "1990-01-01"),
+                        ProfileUpdate(alias: "李四", sex: "女", birthDate: "1992-01-01")]
         for text in ["张三、李四", "张三，李四", "张三；李四", "张三\n李四", "张三和李四", "张三与李四"] {
             let grounded = ProfileDirectory.groundedUpdates(proposed, in: text, profiles: [])
-            XCTAssertEqual(grounded, [ProfileUpdate(name: "张三"), ProfileUpdate(name: "李四")], text)
+            XCTAssertEqual(grounded, [ProfileUpdate(alias: "张三"), ProfileUpdate(alias: "李四")], text)
             let saved = ProfileDirectory.applying(grounded, to: []).profiles
-            XCTAssertEqual(saved.map(\.resolvedName), ["张三", "李四"], text)
+            XCTAssertEqual(saved.map(\.normalizedAlias), ["张三", "李四"], text)
             XCTAssertTrue(saved.allSatisfy { $0.birthDate == nil && $0.sex == "未提供" }, text)
         }
     }
 
     func testSupplementPrefixDoesNotBecomeNameOrHideNamedTimeEvidence() throws {
-        let firstText = "先留存两个人的资料：姓名：张三，男，1995年1月2日出生；姓名：李四，女，1996年3月4日出生。先保存资料，不要算卦。"
+        let firstText = "先留存两个人的资料：代称：张三，男，1995年1月2日出生；代称：李四，女，1996年3月4日出生。先保存资料，不要算卦。"
         let firstUpdates = ProfileDirectory.parseExplicitUpdates(in: firstText, profiles: [])
-        XCTAssertEqual(firstUpdates.map(\.name), ["张三", "李四"])
+        XCTAssertEqual(firstUpdates.map(\.alias), ["张三", "李四"])
         let initial = ProfileDirectory.applying(firstUpdates, to: []).profiles
         let text = "补充张三的出生时间08:30，出生时区Asia/Shanghai；李四的出生时间不确定，出生时区Asia/Shanghai。只补充资料。"
         let local = ProfileDirectory.parseExplicitUpdates(in: text, profiles: initial)
-        XCTAssertEqual(local.map(\.name), ["张三", "李四"])
+        XCTAssertEqual(local.map(\.alias), ["张三", "李四"])
         XCTAssertEqual(local.first?.birthTime, "08:30")
-        let proposed = [ProfileUpdate(name: "张三", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai"),
-                        ProfileUpdate(name: "李四", birthTimeKnown: false, birthTimeZoneID: "Asia/Shanghai", unknownFields: [.birthTime])]
+        let proposed = [ProfileUpdate(alias: "张三", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai"),
+                        ProfileUpdate(alias: "李四", birthTimeKnown: false, birthTimeZoneID: "Asia/Shanghai", unknownFields: [.birthTime])]
         let grounded = ProfileDirectory.groundedUpdates(proposed, in: text, profiles: initial)
         XCTAssertEqual(grounded.first?.birthTime, "08:30")
         let saved = ProfileDirectory.applying(grounded, to: initial).profiles
@@ -868,39 +870,14 @@ final class ProfileDirectoryTests: XCTestCase {
         XCTAssertTrue(ProfileDirectory.groundedUpdates([ProfileUpdate(birthPlace: "北京")], in: "北京", profiles: people, contextIDs: [first.id]).isEmpty)
     }
 
-    func testExplicitSurnameAndGivenNameAreCollectedSeparatelyWithoutSplittingIdentity() throws {
-        var original = try person("张小明")
-        original.unknownFields.formUnion([.surname, .givenName])
-        original.declaredUnknownFields = [.surname, .givenName]
-        let guessed = ProfileDirectory.groundedUpdates([ProfileUpdate(name: "张小明", familyName: "张", givenName: "小明")], in: "张小明", profiles: [original])
-        XCTAssertNil(guessed.first?.familyName)
-        XCTAssertNil(guessed.first?.givenName)
-        let surnameText = "张小明姓氏：张"
-        let surname = ProfileDirectory.parseExplicitUpdates(in: surnameText, profiles: [original])
-        XCTAssertEqual(surname.first?.familyName, "张")
-        let familyGrounded = ProfileDirectory.groundedUpdates([ProfileUpdate(name: "张小明", familyName: "张", givenName: "小明")], in: surnameText, profiles: [original])
-        XCTAssertNil(familyGrounded.first?.givenName)
-        let withFamily = try XCTUnwrap(ProfileDirectory.applying(familyGrounded, to: [original]).profiles.first)
-        XCTAssertEqual(withFamily.familyName, "张")
-        XCTAssertFalse(withFamily.unknownFields.contains(.surname))
-        XCTAssertFalse(withFamily.declaredUnknownFields?.contains(.surname) == true)
-        let givenText = "张小明名字：小明"
-        let given = ProfileDirectory.parseExplicitUpdates(in: givenText, profiles: [withFamily])
-        XCTAssertEqual(given.count, 1)
-        XCTAssertEqual(given.first?.name, "张小明")
-        XCTAssertEqual(given.first?.givenName, "小明")
-        let complete = ProfileDirectory.applying(ProfileDirectory.groundedUpdates(given, in: givenText, profiles: [withFamily]), to: [withFamily])
-        XCTAssertEqual(complete.profiles.count, 1)
-        XCTAssertEqual(complete.profiles.first?.givenName, "小明")
-        XCTAssertFalse(complete.profiles.first?.unknownFields.contains(.givenName) == true)
-        XCTAssertFalse(complete.profiles.first?.declaredUnknownFields?.contains(.givenName) == true)
-        XCTAssertEqual(complete.profiles.first?.birthDate, original.birthDate)
-        let both = ProfileDirectory.parseExplicitUpdates(in: "张三姓氏：张，名字：三", profiles: [])
-        XCTAssertEqual(both.count, 1)
-        XCTAssertEqual(both.first?.familyName, "张")
-        XCTAssertEqual(both.first?.givenName, "三")
+    func testAliasAndBirthClockRemainSeparateFacts() throws {
+        let original = try person("张小明")
         XCTAssertNil(ProfileDirectory.parseExplicitUpdates(in: "张小明出生时间8点半", profiles: [original]).first?.birthTime)
-        XCTAssertEqual(ProfileDirectory.parseExplicitUpdates(in: "张小明出生时间晚上8点半", profiles: [original]).first?.birthTime, "20:30")
+        let updates = ProfileDirectory.parseExplicitUpdates(in: "张小明出生时间晚上8点半", profiles: [original])
+        XCTAssertEqual(updates.first?.birthTime, "20:30")
+        let updated = try XCTUnwrap(ProfileDirectory.applying(updates, to: [original]).profiles.first)
+        XCTAssertEqual(updated.alias, original.alias)
+        XCTAssertEqual(updated.id, original.id)
     }
 
     func testNaturalSelfBirthTimeRetractionClearsTheOldClockAndCannotBeRestoredFromSavedDetails() throws {

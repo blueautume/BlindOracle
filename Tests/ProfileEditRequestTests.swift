@@ -4,7 +4,7 @@ import XCTest
 final class ProfileEditRequestTests: XCTestCase {
     func testBirthdayCorrectionOnlyIdentifiesTheFieldAndOwner() throws {
         var person = OracleProfile()
-        person.name = "周宁"
+        person.alias = "周宁"
         let first = try XCTUnwrap(ProfileEditRequest.recognize("把我的生日改成1993年4月19日", profiles: [person], selfProfileID: person.id))
         let second = try XCTUnwrap(ProfileEditRequest.recognize("把我的生日改成1988年6月8日", profiles: [person], selfProfileID: person.id))
         XCTAssertEqual(first, second)
@@ -13,19 +13,17 @@ final class ProfileEditRequestTests: XCTestCase {
         XCTAssertNil(first.readingQuestion)
     }
 
-    func testExactNameAndAliasKeepDistinctRecordsForSelection() throws {
+    func testDuplicateAliasesKeepDistinctRecordsForSelection() throws {
         var first = OracleProfile()
-        first.name = "王宁"
-        first.alias = "小王"
+        first.alias = "王宁"
         var second = OracleProfile()
-        second.name = "王宁"
+        second.alias = "王宁"
         var longer = OracleProfile()
-        longer.name = "王宁远"
+        longer.alias = "王宁远"
         let people = [first, second, longer]
 
         XCTAssertEqual(ProfileEditRequest.recognize("把王宁的出生地改成上海", profiles: people, selfProfileID: nil)?.target, .profiles([first.id, second.id]))
-        XCTAssertEqual(ProfileEditRequest.recognize("修改小王的出生时间和出生地", profiles: people, selfProfileID: nil)?.fields, [.birthTime, .birthPlace])
-        XCTAssertEqual(ProfileEditRequest.recognize("修改小王的出生时间和出生地", profiles: people, selfProfileID: nil)?.target, .profiles([first.id]))
+        XCTAssertEqual(ProfileEditRequest.recognize("修改王宁的出生时间和出生地", profiles: people, selfProfileID: nil)?.fields, [.birthTime, .birthPlace])
         XCTAssertEqual(ProfileEditRequest.recognize("王宁远的出生地时区填错了", profiles: people, selfProfileID: nil)?.fields, [.birthTimeZone])
         XCTAssertEqual(ProfileEditRequest.recognize("王宁远的出生地时区填错了", profiles: people, selfProfileID: nil)?.target, .profiles([longer.id]))
         XCTAssertEqual(ProfileEditRequest.recognize("把陌生人的生日改成1990年1月1日", profiles: people, selfProfileID: first.id)?.target, .unspecified)
@@ -33,7 +31,7 @@ final class ProfileEditRequestTests: XCTestCase {
 
     func testPoliteEditRequestIsRecognizedButConsultationAndQuotedTextAreIgnored() throws {
         var person = OracleProfile()
-        person.name = "Alex Lee"
+        person.alias = "Alex Lee"
         let recognized = try XCTUnwrap(ProfileEditRequest.recognize("Could you update Alex Lee’s time of birth?", profiles: [person], selfProfileID: nil))
         XCTAssertEqual(recognized.fields, [.birthTime])
         XCTAssertEqual(recognized.target, .profiles([person.id]))
@@ -66,7 +64,7 @@ final class ProfileEditRequestTests: XCTestCase {
 
     func testExistingNamedPersonCanBeIdentifiedAcrossClauses() throws {
         var person = OracleProfile()
-        person.name = "陈平"
+        person.alias = "陈平"
         let correction = try XCTUnwrap(ProfileEditRequest.recognize(
             "陈平，出生日期更正为1990-01-02，是真实资料，请保存。", profiles: [person], selfProfileID: nil
         ))
@@ -110,7 +108,7 @@ final class ProfileEditRequestTests: XCTestCase {
 
     func testReviewingWithUpdatedInputsIsDistinctFromRedrawing() throws {
         var person = OracleProfile()
-        person.name = "陈平"
+        person.alias = "陈平"
         let request = try XCTUnwrap(ProfileEditRequest.recognize(
             "陈平出生时间为10:30，按新资料看看", profiles: [person], selfProfileID: nil
         ))

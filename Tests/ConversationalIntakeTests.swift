@@ -5,7 +5,7 @@ import XCTest
 /// new reading entry and submission behavior is covered by FormIntakeTests.
 final class ConversationalIntakeTests: XCTestCase {
     private func person(_ name: String = "张三") throws -> OracleProfile {
-        try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(name: name, sex: "男", birthDate: "1995-01-02", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
+        try XCTUnwrap(ProfileDirectory.applying([ProfileUpdate(alias: name, sex: "男", birthDate: "1995-01-02", birthTime: "08:30", birthTimeZoneID: "Asia/Shanghai")], to: []).profiles.first)
     }
 
     private func plan(_ field: OracleField, person: OracleProfile) -> OraclePlan {
@@ -32,14 +32,14 @@ final class ConversationalIntakeTests: XCTestCase {
         XCTAssertEqual(saved.id, person.id)
     }
 
-    func testExplicitNameStatementUsesCanonicalNameInsteadOfIncludingWoJiaoPrefix() {
-        var plan = OraclePlan(intent: "兼容姓名", subject: "本人", methods: [.bazi], requiredFields: [], note: "", question: "事业")
-        plan.requestedFields = [.name]
+    func testExplicitAliasStatementOmitsIntroductionPrefix() {
+        var plan = OraclePlan(intent: "兼容代称", subject: "本人", methods: [.bazi], requiredFields: [], note: "", question: "事业")
+        plan.requestedFields = [.alias]
         let text = "我叫张三"
         let scoped = ConversationalIntake.answer(text, plan: plan, profiles: [])
         let explicit = ProfileDirectory.parseExplicitUpdates(in: text, profiles: [])
         let people = ProfileDirectory.applying(explicit + scoped.updates, to: []).profiles
-        XCTAssertEqual(people.map(\.resolvedName), ["张三"])
+        XCTAssertEqual(people.map(\.normalizedAlias), ["张三"])
     }
 
     func testAmbiguousClockDoesNotSaveUntilPeriodIsKnownAndPreservesHalfHour() throws {
@@ -90,14 +90,16 @@ final class ConversationalIntakeTests: XCTestCase {
         XCTAssertEqual(answer.updates.first?.birthLongitude, 121.4737)
     }
 
-    func testIndependentSurnameAndGivenNameAnswersDoNotChangeTheUnifiedName() throws {
-        let person = try person()
-        let surname = ConversationalIntake.answer("张", plan: plan(.surname, person: person), profiles: [person])
-        let given = ConversationalIntake.answer("三", plan: plan(.givenName, person: person), profiles: [person])
-        let saved = try XCTUnwrap(ProfileDirectory.applying(surname.updates + given.updates, to: [person]).profiles.first)
-        XCTAssertEqual(saved.resolvedName, "张三")
-        XCTAssertEqual(saved.familyName, "张")
-        XCTAssertEqual(saved.givenName, "三")
+    func testLegacyAliasRequestCanBeAnsweredOrDeclinedWithoutBirthData() throws {
+        var pending = plan(.alias, person: OracleProfile())
+        pending.requestedProfileID = nil
+        let answer = ConversationalIntake.answer("小满", plan: pending, profiles: [])
+        let profile = try XCTUnwrap(ProfileDirectory.applying(answer.updates, to: []).profiles.first)
+        XCTAssertEqual(profile.alias, "小满")
+        XCTAssertNil(profile.birthDate)
+        let skipped = ConversationalIntake.answer("不想提供", plan: pending, profiles: [])
+        XCTAssertTrue(skipped.declinedAlias)
+        XCTAssertTrue(skipped.updates.isEmpty)
     }
 }
 
@@ -105,25 +107,25 @@ extension ConversationalIntakeTests {
     func testEnglishProfileFactsAreGroundedAndUnknownTimeDoesNotInventAValue() {
         let message = "Alice Jones was born on June 2, 1995 at 8:30 PM; Bob Smith, birth time: unknown"
         let parsed = ProfileDirectory.parseExplicitUpdates(in: message, profiles: [])
-        let alice = parsed.first { $0.name == "Alice Jones" }
+        let alice = parsed.first { $0.alias == "Alice Jones" }
         XCTAssertEqual(alice?.birthDate, "1995-06-02")
         XCTAssertEqual(alice?.birthTime, "20:30")
-        let bob = parsed.first { $0.name == "Bob Smith" }
+        let bob = parsed.first { $0.alias == "Bob Smith" }
         XCTAssertEqual(bob?.birthTimeKnown, false)
         XCTAssertEqual(bob?.unknownFields, [.birthTime])
 
         let grounded = ProfileDirectory.groundedUpdates([
-            ProfileUpdate(name: "Alice Jones", birthDate: "1995-06-02", birthTime: "20:30", birthTimeZoneID: "America/New_York"),
-            ProfileUpdate(name: "Bob Smith", birthTime: "20:30", birthTimeKnown: false, unknownFields: [.birthTime])
+            ProfileUpdate(alias: "Alice Jones", birthDate: "1995-06-02", birthTime: "20:30", birthTimeZoneID: "America/New_York"),
+            ProfileUpdate(alias: "Bob Smith", birthTime: "20:30", birthTimeKnown: false, unknownFields: [.birthTime])
         ], in: message, profiles: [])
-        XCTAssertEqual(grounded.first { $0.name == "Alice Jones" }?.birthDate, "1995-06-02")
-        XCTAssertNil(grounded.first { $0.name == "Alice Jones" }?.birthTimeZoneID)
-        XCTAssertNil(grounded.first { $0.name == "Bob Smith" }?.birthTime)
-        XCTAssertEqual(grounded.first { $0.name == "Bob Smith" }?.birthTimeKnown, false)
+        XCTAssertEqual(grounded.first { $0.alias == "Alice Jones" }?.birthDate, "1995-06-02")
+        XCTAssertNil(grounded.first { $0.alias == "Alice Jones" }?.birthTimeZoneID)
+        XCTAssertNil(grounded.first { $0.alias == "Bob Smith" }?.birthTime)
+        XCTAssertEqual(grounded.first { $0.alias == "Bob Smith" }?.birthTimeKnown, false)
         XCTAssertTrue(ProfileDirectory.parseExplicitUpdates(in: "Was Alice Jones born on June 2, 1995?", profiles: []).isEmpty)
-        var existing = OracleProfile(); existing.name = "Alice Jones"
+        var existing = OracleProfile(); existing.alias = "Alice Jones"
         let otherPerson = ProfileDirectory.groundedUpdates([
-            ProfileUpdate(id: existing.id, name: "Alice Jones", birthDate: "1995-06-02")
+            ProfileUpdate(id: existing.id, alias: "Alice Jones", birthDate: "1995-06-02")
         ], in: "My sister was born on June 2, 1995.", profiles: [existing], contextIDs: [existing.id])
         XCTAssertTrue(otherPerson.isEmpty)
         XCTAssertTrue(ConversationalIntake.isUnknown("I don’t know."))

@@ -24,8 +24,8 @@ final class NativeSolarTimeTests: XCTestCase {
         result.rows.first { $0.label == label }?.value
     }
 
-    func testAllFourVersionTheirSuccessAndUnavailableResults() async throws {
-        let plugins: [any OraclePlugin] = [QimenPlugin(), ChengguPlugin(), MeihuaPlugin(), XiaoliurenPlugin()]
+    func testTimeBasedCastingPluginsVersionTheirSuccessAndUnavailableResults() async throws {
+        let plugins: [any OraclePlugin] = [QimenPlugin(), MeihuaPlugin(), XiaoliurenPlugin()]
         for plugin in plugins {
             XCTAssertEqual(plugin.descriptor.version, "2.0.0")
             let valid = try await result(plugin, input())
@@ -51,7 +51,7 @@ final class NativeSolarTimeTests: XCTestCase {
         request = input()
         request.profile.birthLatitude = nil
         request.profile.birthLongitude = nil
-        let missingBirthplace = try await result(ChengguPlugin(), request)
+        let missingBirthplace = try await result(BaziPlugin(), request)
         XCTAssertEqual(missingBirthplace.status, .unavailable)
     }
 
@@ -61,7 +61,7 @@ final class NativeSolarTimeTests: XCTestCase {
             var request = input()
             request.profile.currentLongitude = longitude
             request.profile.birthLongitude = longitude
-            let plugins: [any OraclePlugin] = [QimenPlugin(), MeihuaPlugin(), XiaoliurenPlugin(), ChengguPlugin()]
+            let plugins: [any OraclePlugin] = [QimenPlugin(), MeihuaPlugin(), XiaoliurenPlugin(), BaziPlugin()]
             for plugin in plugins {
                 let invalid = try await result(plugin, request)
                 XCTAssertEqual(invalid.status, .unavailable)
@@ -73,7 +73,7 @@ final class NativeSolarTimeTests: XCTestCase {
         XCTAssertEqual(withdrawnCasting.status, .unavailable)
         var birth = input()
         birth.profile.declaredUnknownFields = [.birthCoordinates]
-        let withdrawnBirth = try await result(ChengguPlugin(), birth)
+        let withdrawnBirth = try await result(BaziPlugin(), birth)
         XCTAssertEqual(withdrawnBirth.status, .unavailable)
     }
 
@@ -185,40 +185,4 @@ final class NativeSolarTimeTests: XCTestCase {
         }
     }
 
-    func testChengguBirthSolarMidnightUsesPreviousLunarDate() async throws {
-        let before = try await result(ChengguPlugin(), input("1971-01-27T00:00:00+08:00"))
-        let after = try await result(ChengguPlugin(), input("1971-01-27T00:30:00+08:00"))
-        // 1946 table: GengXu9 + month12(5) + day30(6) + Zi16 =36.
-        XCTAssertEqual(value(before, "总骨重"), "3两6钱")
-        XCTAssertTrue(value(before, "农历日期")?.contains("腊月三十") == true)
-        // XinHai17 + month1(6) + day1(5) + Zi16 =44.
-        XCTAssertEqual(value(after, "总骨重"), "4两4钱")
-    }
-
-    func testChengguUnknownClockEnumeratesCoupledDatesInsteadOfChoosingNoon() async throws {
-        var morning = input("1971-01-26T00:05:00+08:00")
-        morning.profile.birthTimeKnown = false
-        var noon = morning
-        noon.profile.birthDate = ISO8601DateFormatter().date(from: "1971-01-26T12:00:00+08:00")!
-        let a = try await result(ChengguPlugin(), morning)
-        let b = try await result(ChengguPlugin(), noon)
-        XCTAssertEqual(a.status, .partial)
-        // Jan25 lunar12/29 + Zi gives46; Jan26 lunar12/30 has26...36.
-        XCTAssertEqual(value(a, "可能总重"), "2两6钱 至 4两6钱")
-        XCTAssertEqual(value(a, "可能总重"), value(b, "可能总重"))
-        XCTAssertTrue(value(a, "农历候选日期")?.contains("廿九") == true)
-        XCTAssertTrue(value(a, "农历候选日期")?.contains("三十") == true)
-        XCTAssertNil(value(a, "真太阳时"))
-        XCTAssertNil(value(a, "原始钟表时间"))
-        XCTAssertFalse(a.rows.contains { $0.label.contains("原诗") })
-    }
-
-    func testChengguKeepsLunarYearAndRegularMonthWeightInLeapMonth() async throws {
-        let afterSpring = try await result(ChengguPlugin(), input("2026-02-05T12:00:00+08:00"))
-        XCTAssertTrue(value(afterSpring, "农历日期")?.hasPrefix("乙巳年") == true)
-        let ordinary = try await result(ChengguPlugin(), input("2023-02-20T12:00:00+08:00"))
-        let leap = try await result(ChengguPlugin(), input("2023-03-22T12:00:00+08:00"))
-        XCTAssertEqual(value(ordinary, "月骨重"), value(leap, "月骨重"))
-        XCTAssertTrue(value(leap, "农历日期")?.contains("闰二") == true)
-    }
 }

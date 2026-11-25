@@ -85,9 +85,7 @@ struct ProfileEditRequest: Equatable {
         (.birthDate, #"出生(?:的)?日[期子]|出生年月日|出生年月|生[日辰]|出生日期"#, #"date of birth|birth ?date|birthday|dob"#),
         (.currentLocation, #"当前所在地|目前所在地|当前地点|目前地点|现居地|現居地|所在地"#, #"current location|where i live|place of residence"#),
         (.gender, #"排盘性别|排盤性別|性别|性別"#, #"chart gender|gender|sex"#),
-        (.surname, #"姓氏"#, #"family name|last name|surname"#),
-        (.givenName, #"名讳|名諱"#, #"given name|first name"#),
-        (.name, #"姓名|名字|代称|代稱|昵称|暱稱"#, #"name|nickname|alias"#)
+        (.alias, #"代称|代稱|别名|別名|昵称|暱稱|姓名|名字"#, #"name|nickname|alias"#)
     ]
 
     private static let chineseField = "(?:" + fields.map { $0.1 }.joined(separator: "|") + ")"
@@ -167,10 +165,9 @@ struct ProfileEditRequest: Equatable {
     private static func matchingIDs(_ owner: String, profiles: [OracleProfile]) -> [UUID] {
         guard !owner.isEmpty else { return [] }
         var seen = Set<UUID>()
-        return profiles.filter {
-            let labels = [$0.resolvedName, $0.alias ?? "", $0.participantLabel]
-            return labels.contains { !$0.isEmpty && normalizedLabel($0).localizedCaseInsensitiveCompare(owner) == .orderedSame }
-                && seen.insert($0.id).inserted
+        return profiles.filter { profile in
+            let aliasMatches = normalizedLabel(profile.participantLabel).localizedCaseInsensitiveCompare(owner) == .orderedSame
+            return (aliasMatches || owner == profile.anonymousCode) && seen.insert(profile.id).inserted
         }.map(\.id)
     }
 

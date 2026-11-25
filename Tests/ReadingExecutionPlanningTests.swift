@@ -7,7 +7,7 @@ import XCTest
 final class ReadingExecutionPlanningTests: XCTestCase {
     func testSelectedExplicitMethodsBecomeMandatoryWithoutAPlannerMandatoryField() async throws {
         let names: [OracleMethod: String] = [.bazi: "八字", .ziwei: "紫微斗数", .liuyao: "六爻", .meihua: "梅花易数",
-            .qimen: "奇门遁甲", .xiaoliuren: "小六壬", .chenggu: "称骨", .xingming: "姓名五格", .astrology: "西方占星", .tarot: "塔罗"]
+            .qimen: "奇门遁甲", .xiaoliuren: "小六壬", .astrology: "西方占星", .tarot: "塔罗"]
         let cases: [(String, [OracleMethod])] = OracleMethod.allCases.map { method in
             ("请用\(names[method]!)推算这次安排。", [method])
         } + [("请用八字和塔罗一起分析我的职业发展。", [.bazi, .tarot])]
@@ -55,8 +55,7 @@ final class ReadingExecutionPlanningTests: XCTestCase {
     func testBroadSelectionCanCarryEveryRelevantMethodThroughTheDecoder() async throws {
         let question = """
         看未来五年事业的方向；也看我目前处在什么人生阶段；
-        这份合作该不该接；近期项目进展如何；什么时候提出方案最合适；
-        分析这个笔名是否合适；我也想看骨重与传统命诗。
+        这份合作该不该接；近期项目进展如何；什么时候提出方案最合适。
         """
         let plan = try await planned(question: question,
             payload: payload(question: question, action: "intake", methods: ["tarot"],
@@ -203,7 +202,7 @@ final class ReadingExecutionPlanningTests: XCTestCase {
 
     @MainActor func testExplicitMethodsRemainMandatoryThroughTheRealStoreWhenPlannerChoosesAnAlternative() async throws {
         let names: [OracleMethod: String] = [.bazi: "八字", .ziwei: "紫微斗数", .liuyao: "六爻", .meihua: "梅花易数",
-            .qimen: "奇门遁甲", .xiaoliuren: "小六壬", .chenggu: "称骨", .xingming: "姓名五格", .astrology: "西方占星", .tarot: "塔罗"]
+            .qimen: "奇门遁甲", .xiaoliuren: "小六壬", .astrology: "西方占星", .tarot: "塔罗"]
         let cases: [(String, [OracleMethod])] = OracleMethod.allCases.map { method in
             ("请用\(names[method]!)推算这次安排。", [method])
         } + [("请用八字和塔罗一起分析我的职业发展。", [.bazi, .tarot]),
@@ -244,7 +243,7 @@ final class ReadingExecutionPlanningTests: XCTestCase {
         let question = "请用八字分析事业，出生资料我会在表单里填写。"
         var response = payload(question: question, action: "intake", methods: ["bazi"],
             relation: "newQuestion", execution: execution("calculate", "changed", question))
-        response["profileUpdates"] = [["name": "虚构自动填写", "birthDate": "1990-01-02", "birthTime": "08:30",
+        response["profileUpdates"] = [["alias": "虚构自动填写", "birthDate": "1990-01-02", "birthTime": "08:30",
             "birthTimeZoneID": "Asia/Shanghai", "birthPlace": "上海市黄浦区", "birthLatitude": 31.2304,
             "birthLongitude": 121.4737]]
         let plan = try await planned(question: question, payload: response)
@@ -459,11 +458,11 @@ final class ReadingExecutionPlanningTests: XCTestCase {
 
     func testNewQuestionIgnoresUnusedReferencePlaceholdersWithoutAdoptingAnOldReading() async throws {
         let reference = makeReference(run: makeRun(methods: [.bazi]))
-        let question = "Use only Chinese Name Numerology to calculate the five-grid stroke pattern of my name 陈平."
+        let question = "Use only Tarot to read how I should prepare for the interview."
         let placeholders: [Any] = ["", "not-a-uuid", 17, ["id": reference.messageID.uuidString],
             [reference.messageID.uuidString], NSNull(), reference.messageID.uuidString]
         for placeholder in placeholders {
-            var response = payload(question: question, action: "intake", methods: ["xingming"],
+            var response = payload(question: question, action: "intake", methods: ["tarot"],
                 relation: "newQuestion", execution: execution("calculate", "changed", question))
             var understanding = try XCTUnwrap(response["understanding"] as? [String: Any])
             understanding["referenceMessageID"] = placeholder
@@ -471,8 +470,8 @@ final class ReadingExecutionPlanningTests: XCTestCase {
             let plan = try await planned(question: question, payload: response,
                 existingRun: reference.run, references: [reference])
             XCTAssertEqual(plan.action, "intake", String(describing: placeholder))
-            XCTAssertEqual(plan.methods, [.xingming])
-            XCTAssertEqual(plan.mandatoryMethods, [.xingming])
+            XCTAssertEqual(plan.methods, [.tarot])
+            XCTAssertEqual(plan.mandatoryMethods, [.tarot])
             XCTAssertEqual(plan.understanding?.relation, .newQuestion)
             XCTAssertEqual(plan.understanding?.execution?.evidence, question)
             XCTAssertNil(plan.understanding?.referenceMessageID)
@@ -483,10 +482,10 @@ final class ReadingExecutionPlanningTests: XCTestCase {
 
     func testActualContinuationReferencesRemainStrictAndAmbiguousMessagesStayUnbound() async throws {
         let reference = makeReference(run: makeRun(methods: [.bazi]))
-        let question = "请用姓名五格推算陈平的名字。"
+        let question = "请只用塔罗看看陈平该怎么准备面试。"
         for relation in ["continuation", "changedConditions", "changedParticipants", "ambiguous"] {
             for placeholder: Any in ["", "not-a-uuid", 17, NSNull()] {
-                var response = payload(question: question, action: "intake", methods: ["xingming"],
+                var response = payload(question: question, action: "intake", methods: ["tarot"],
                     relation: relation, execution: execution("calculate", "changed", question))
                 var understanding = try XCTUnwrap(response["understanding"] as? [String: Any])
                 understanding["referenceMessageID"] = placeholder
@@ -502,13 +501,13 @@ final class ReadingExecutionPlanningTests: XCTestCase {
 
     func testIgnoringANewQuestionReferenceCannotHideMalformedExecution() async throws {
         let reference = makeReference(run: makeRun(methods: [.bazi]))
-        let question = "请用姓名五格推算陈平的名字。"
+        let question = "请只用塔罗看看陈平该怎么准备面试。"
         let invalidExecution: [Any] = [NSNull(), "calculate",
             execution("unknown", "changed", question),
             ["operation": "calculate", "evidence": question],
             execution("calculate", "changed", "模型编造的执行授权")]
         for invalid in invalidExecution {
-            var response = payload(question: question, action: "intake", methods: ["xingming"],
+            var response = payload(question: question, action: "intake", methods: ["tarot"],
                 relation: "newQuestion", execution: invalid)
             var understanding = try XCTUnwrap(response["understanding"] as? [String: Any])
             understanding["referenceMessageID"] = ""
@@ -552,7 +551,7 @@ final class ReadingExecutionPlanningTests: XCTestCase {
         var response = payload(question: question, action: "intake", methods: ["tarot"],
             reference: reference.messageID, execution: execution("calculate", "unknown", question))
         response["mandatoryMethods"] = ["tarot"]
-        response["profileUpdates"] = [["name": "A model-invented person"]]
+        response["profileUpdates"] = [["alias": "A model-invented person"]]
         response["participantIDs"] = [UUID().uuidString]
         response["participantNames"] = ["A model-invented person"]
         response["relationship"] = "A model-invented relationship"
@@ -775,7 +774,7 @@ final class ReadingExecutionPlanningTests: XCTestCase {
         plan.mandatoryMethods = [.tarot]
         plan.draftNumbers = [11, 22, 33]
         var person = OracleProfile()
-        person.name = "Synthetic draft participant"
+        person.alias = "Synthetic draft participant"
         person.currentPlace = "An old casting place"
         person.currentLatitude = 40.03102
         person.currentLongitude = 116.22108

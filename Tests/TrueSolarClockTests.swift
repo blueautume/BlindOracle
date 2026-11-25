@@ -95,7 +95,7 @@ final class TrueSolarClockTests: XCTestCase {
         XCTAssertNoThrow(try TrueSolarClock.birth(profile: saved))
         let input = OracleInput(question: "test", profile: saved)
         let registry = PluginRegistry()
-        for method in [OracleMethod.bazi, .ziwei, .chenggu] {
+        for method in [OracleMethod.bazi, .ziwei] {
             var plan = OraclePlan(intent: "test", subject: "本人", methods: [method], requiredFields: [], note: "", question: "test")
             plan.mandatoryMethods = [method]
             XCTAssertTrue(ReadingPreparationPolicy.evaluate(plan: plan, participants: [saved], descriptors: registry.descriptors).canProceed)
@@ -109,22 +109,4 @@ final class TrueSolarClockTests: XCTestCase {
         }
     }
 
-    func testUnknownBirthHourCandidatesIncludeBothSolarDatesAndOnlyReachableEdgeHours() throws {
-        var value = person(); value.birthTimeKnown = false
-        let candidates = try TrueSolarClock.birthHourCandidates(profile: value)
-        let previous = candidates.filter { $0.ymd == "2026-01-01" }
-        let current = candidates.filter { $0.ymd == "2026-01-02" }
-        XCTAssertEqual(Set(previous.map { $0.lunar.timeZhiIndex }), Set([10, 11, 0]))
-        XCTAssertEqual(Set(current.map { $0.lunar.timeZhiIndex }), Set(0...10))
-        XCTAssertEqual(Set(candidates.map(\.ymd)), Set(["2026-01-01", "2026-01-02"]))
-        XCTAssertEqual(Set(candidates.map { "\($0.ymd)-\($0.lunar.timeZhiIndex)" }).count, candidates.count)
-    }
-
-    func testUnknownHourCandidateCoverageHandlesHistoricalLongCivilDay() throws {
-        var value = person(); value.birthDate = instant("2026-11-01T12:00:00-05:00")
-        value.birthTimeZoneID = "America/New_York"; value.birthLongitude = -74
-        let candidates = try TrueSolarClock.birthHourCandidates(profile: value)
-        XCTAssertGreaterThanOrEqual(candidates.count, 12)
-        XCTAssertLessThanOrEqual(candidates.count, 26)
-    }
 }

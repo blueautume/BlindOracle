@@ -104,6 +104,53 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertTrue(restarted.messages.isEmpty)
     }
 
+    func testRetiredMethodArchivesKeepSupportedResultsAndChat() throws {
+        let vault = try temporaryVault()
+        let question = "这次的工作安排"
+        var mixed = OracleRun(input: OracleInput(question: question, profile: OracleProfile()), plan: plan(question))
+        mixed.results = [OracleResult(method: .bazi, headline: "保留的盘面", rows: [])]
+        var obsolete = mixed
+        obsolete.id = UUID()
+        try vault.save([mixed, obsolete], as: "readings")
+
+        let readings = vault.directory.appendingPathComponent("readings.json")
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: readings)) as? [[String: Any]])
+        for index in legacy.indices {
+            var oldPlan = try XCTUnwrap(legacy[index]["plan"] as? [String: Any])
+            oldPlan["methods"] = index == 0 ? ["bazi", "chenggu"] : ["xingming"]
+            oldPlan["mandatoryMethods"] = oldPlan["methods"]
+            legacy[index]["plan"] = oldPlan
+            let originalResults = try XCTUnwrap(legacy[index]["results"] as? [[String: Any]])
+            var removed = try XCTUnwrap(originalResults.first)
+            removed["method"] = index == 0 ? "chenggu" : "xingming"
+            legacy[index]["results"] = index == 0 ? originalResults + [removed] : [removed]
+        }
+        try JSONSerialization.data(withJSONObject: legacy).write(to: readings)
+
+        let restored = vault.load([OracleRun].self, from: "readings", fallback: [])
+        XCTAssertEqual(restored.map(\.id), [mixed.id])
+        XCTAssertEqual(restored.first?.plan.methods, [.bazi])
+        XCTAssertEqual(restored.first?.plan.mandatoryMethods, [.bazi])
+        XCTAssertEqual(restored.first?.results.map(\.headline), ["保留的盘面"])
+        XCTAssertFalse(try String(contentsOf: readings, encoding: .utf8).contains("\"chenggu\""))
+
+        let retainedMessage = message("保留原始对话")
+        let conversation = OracleConversation(messages: [retainedMessage], pendingPlan: plan(question))
+        let archive = OracleConversationArchive(activeConversationID: conversation.id, conversations: [conversation])
+        try vault.save(archive, as: "conversation-history")
+        let history = vault.directory.appendingPathComponent("conversation-history.json")
+        var oldHistory = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: history)) as? [String: Any])
+        var oldConversations = try XCTUnwrap(oldHistory["conversations"] as? [[String: Any]])
+        oldConversations[0]["pendingPlan"] = legacy[1]["plan"]
+        oldHistory["conversations"] = oldConversations
+        try JSONSerialization.data(withJSONObject: oldHistory).write(to: history)
+
+        let restoredHistory = vault.load(OracleConversationArchive.self, from: "conversation-history", fallback: .blank())
+        XCTAssertEqual(restoredHistory.activeConversationID, conversation.id)
+        XCTAssertEqual(restoredHistory.conversations.first?.messages.map(\.id), [retainedMessage.id])
+        XCTAssertNil(restoredHistory.conversations.first?.pendingPlan)
+    }
+
     @MainActor func testDeletingOtherChatKeepsCurrentTranscriptAndPermanentRecords() async throws {
         let vault = try temporaryVault()
         let store = OracleStore(vault: vault, bootstrapCredential: false)
@@ -113,7 +160,7 @@ final class ConversationHistoryTests: XCTestCase {
         let currentID = store.activeConversationID
         let current = message("当前卷", seconds: 20)
         store.messages = [current]
-        var profile = store.profile; profile.displayName = "永久资料"
+        var profile = store.profile; profile.alias = "永久资料"
         store.saveProfile(profile)
         let run = OracleRun(input: OracleInput(question: "独立推演", profile: profile), plan: plan("独立推演"))
         store.runs = [run]
@@ -121,12 +168,12 @@ final class ConversationHistoryTests: XCTestCase {
 
         XCTAssertEqual(store.activeConversationID, currentID)
         XCTAssertEqual(store.messages.map(\.id), [current.id])
-        XCTAssertEqual(store.profiles.first?.displayName, "永久资料")
+        XCTAssertEqual(store.profiles.first?.alias, "永久资料")
         XCTAssertEqual(store.runs.map(\.id), [run.id])
         XCTAssertFalse(store.conversations.contains { $0.id == oldID })
         let restarted = OracleStore(vault: vault, bootstrapCredential: false)
         XCTAssertEqual(restarted.runs.map(\.id), [run.id])
-        XCTAssertEqual(restarted.profiles.first?.displayName, "永久资料")
+        XCTAssertEqual(restarted.profiles.first?.alias, "永久资料")
     }
 
     @MainActor func testDeletingCurrentChatCreatesFreshEmptyChatAndDoesNotResurrectIt() async throws {
@@ -134,7 +181,7 @@ final class ConversationHistoryTests: XCTestCase {
         let store = OracleStore(vault: vault, bootstrapCredential: false)
         let deletedID = store.activeConversationID
         store.messages = [message("待删除的当前卷")]
-        var saved = store.profile; saved.name = "留存测试人员"
+        var saved = store.profile; saved.alias = "留存测试人员"
         store.saveProfile(saved)
         store.checkpoint()
         store.deleteConversation(deletedID)
@@ -151,7 +198,7 @@ final class ConversationHistoryTests: XCTestCase {
     @MainActor func testClearingAllChatsRemovesCurrentAndArchivedDraftsButKeepsPermanentRecords() throws {
         let vault = try temporaryVault()
         let store = OracleStore(vault: vault, bootstrapCredential: false)
-        var person = OracleProfile(); person.name = "保留的人员"
+        var person = OracleProfile(); person.alias = "保留的人员"
         store.saveProfile(person)
         store.selfProfileID = person.id
         let reading = OracleRun(input: OracleInput(question: "保留的独立推演", profile: person),

@@ -62,7 +62,7 @@ struct DataLibraryView: View {
 
                     Section {
                         if store.profiles.isEmpty {
-                            Text(L10n.text("还没有留存的人员资料。点右上方的加号，先记下一个姓名。", "No profiles yet. Tap + above to add a name."))
+                            Text(L10n.text("还没有留存的人员资料。点右上方的加号添加档案。", "No profiles yet. Tap + above to add one."))
                                 .font(.system(size: 13, design: .serif)).lineSpacing(5).foregroundStyle(InkTheme.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .listRowInsets(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18))
@@ -70,7 +70,7 @@ struct DataLibraryView: View {
                                 .listRowSeparator(.hidden)
                         }
                         ForEach(store.profiles) { profile in
-                            let sameName = store.profiles.contains { $0.id != profile.id && $0.participantLabel == profile.participantLabel }
+                            let sameLabel = store.profiles.contains { $0.id != profile.id && $0.participantLabel == profile.participantLabel }
                             Button { editingProfile = EditingProfile(profile: profile, creating: false) } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "person.text.rectangle").font(.system(size: 21, weight: .light)).frame(width: 30).foregroundStyle(InkTheme.cinnabar)
@@ -81,7 +81,7 @@ struct DataLibraryView: View {
                                                 Text(L10n.text("本人", "You")).font(.system(size: 11)).foregroundStyle(InkTheme.sage)
                                             }
                                         }
-                                        Text(savedProfileSummary(profile, showCode: sameName)).font(.system(size: 12)).foregroundStyle(InkTheme.secondary).lineLimit(2)
+                                        Text(savedProfileSummary(profile, showCode: sameLabel)).font(.system(size: 12)).foregroundStyle(InkTheme.secondary).lineLimit(2)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -111,7 +111,7 @@ struct DataLibraryView: View {
                         .textCase(nil)
                         .padding(.bottom, 4)
                     } footer: {
-                        Text(L10n.text("可用姓名、代称或代号选取档案。资料可以留空。", "Find profiles by name, nickname, or code. Details can be left blank."))
+                        Text(L10n.text("可用代称或代号选取档案。资料可以留空。", "Find profiles by nickname or code. Details can be left blank."))
                             .font(.system(size: 12)).foregroundStyle(InkTheme.secondary)
                             .textCase(nil)
                             .padding(.top, 4)

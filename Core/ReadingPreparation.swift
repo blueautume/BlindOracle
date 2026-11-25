@@ -102,14 +102,14 @@ enum ReadingPreparationPolicy {
                     assessments.append(assessment); continue
                 }
                 guard let person else {
-                    assessment.blocking = [.init(field: .name, state: .unspecified, reason: L10n.text("尚未明确要使用谁的资料。", "Choose whose details to use for this reading."))]
+                    assessment.blocking = [.init(field: .alias, state: .unspecified, reason: L10n.text("尚未明确要使用谁的资料。", "Choose whose details to use for this reading."))]
                     assessments.append(assessment); continue
                 }
                 let declared = explicitlyUnknownFields[person.id] ?? person.declaredUnknownFields ?? person.unknownFields
                 var required = hardRequirements(for: method)
                 if mandatory.contains(method) { required.formUnion(descriptor.requiredFields) }
                 for field in orderedFields where required.contains(field) {
-                    if [.bazi, .ziwei, .chenggu].contains(method), field == .birthCoordinates {
+                    if [.bazi, .ziwei].contains(method), field == .birthCoordinates {
                         if let gap = birthCoordinateGap(person: person, declaredUnknown: declared) { assessment.blocking.append(gap) }
                         continue
                     }
@@ -155,17 +155,16 @@ enum ReadingPreparationPolicy {
             omissions: omissions, blockedMandatoryMethods: blockedMandatory, questions: questions, summary: summary)
     }
 
-    private static let orderedFields: [OracleField] = [.name, .birthDate, .birthTimeZone, .birthTime, .gender,
-        .surname, .givenName, .birthCoordinates, .birthPlace, .currentLocation, .numbers]
+    private static let orderedFields: [OracleField] = [.alias, .birthDate, .birthTimeZone, .birthTime, .gender,
+        .birthCoordinates, .birthPlace, .currentLocation, .numbers]
 
     /// Mirrors the actual calculate guards rather than treating every catalog
     /// field or AI-requested plan.requiredFields value as an absolute blocker.
     private static func hardRequirements(for method: OracleMethod) -> Set<OracleField> {
         switch method {
-        case .bazi, .chenggu: [.birthDate, .birthTimeZone, .birthCoordinates]
+        case .bazi: [.birthDate, .birthTimeZone, .birthCoordinates]
         case .astrology: [.birthDate, .birthTimeZone]
         case .ziwei: [.birthDate, .birthTime, .gender, .birthTimeZone, .birthCoordinates]
-        case .xingming: [.surname, .givenName]
         default: []
         }
     }
@@ -173,7 +172,6 @@ enum ReadingPreparationPolicy {
     private static func optionalRequirements(for method: OracleMethod, timeAvailable: Bool) -> [OracleField] {
         switch method {
         case .bazi: timeAvailable ? [.birthTime, .gender] : [.birthTime]
-        case .chenggu: [.birthTime]
         case .astrology: timeAvailable ? [.birthTime, .birthCoordinates] : [.birthTime]
         default: []
         }
@@ -235,7 +233,7 @@ enum ReadingPreparationPolicy {
         func missing() -> PreparationGap { .init(field: field, state: .unspecified, reason: L10n.text("\(field.title)尚未提供。", "\(field.title) was not provided.")) }
         func invalid(_ reason: String) -> PreparationGap { .init(field: field, state: .invalid, reason: reason) }
         switch field {
-        case .name: return person.resolvedName.isEmpty ? missing() : nil
+        case .alias: return nil
         case .birthDate:
             guard let date = person.birthDate else { return missing() }
             guard date.timeIntervalSince1970.isFinite else { return invalid(L10n.text("出生日期无效，尚不能排盘。", "The date of birth is invalid, so a chart cannot be drawn.")) }
@@ -258,10 +256,6 @@ enum ReadingPreparationPolicy {
         case .gender:
             if ["男", "女"].contains(person.sex) { return nil }
             return ["", "未提供", "未知", "不确定"].contains(person.sex) ? missing() : invalid(L10n.text("排盘性别尚未确认成当前算法支持的值。", "The chart gender has not been confirmed as a supported value."))
-        case .surname, .givenName:
-            let value = (field == .surname ? person.familyName : person.givenName).trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.isEmpty { return missing() }
-            return value.count <= 4 ? nil : invalid(L10n.text("\(field.title)需分别提供1至4个字，未自动拆分统一姓名。", "Enter \(field.title.lowercased()) separately in one to four characters. A full name is not split automatically."))
         case .birthCoordinates:
             guard let latitude = person.birthLatitude, let longitude = person.birthLongitude else { return missing() }
             return latitude.isFinite && longitude.isFinite && (-90...90).contains(latitude) && (-180...180).contains(longitude)
@@ -280,8 +274,6 @@ enum ReadingPreparationPolicy {
             if missing.contains(.birthTime) { limits.append(L10n.text("出生时辰未确定，仅保留年、月、日柱的必要候选；真太阳时可能跨日，不固定日柱，不输出时柱、起运与大运。", "The birth hour is unknown. Possible year, month and day pillars are shown; true solar time can cross midnight. No unique day or hour pillar, or luck cycles, is assumed.")) }
             else if missing.contains(.gender) { limits.append(L10n.text("排盘性别未确定，本次不输出起运与大运。", "The chart gender is unknown, so luck cycles are unavailable.")) }
             return limits
-        case .chenggu:
-            return missing.contains(.birthTime) ? [L10n.text("出生时辰未确定，只列可能骨重范围，不选定某一首评诗。", "The birth hour is unknown. Only the possible weight range is shown, without selecting a verse.")] : []
         case .astrology:
             if missing.contains(.birthTime) { return [L10n.text("出生时刻未确定，只列全天星位区间，不输出宫位、上升点与精确相位。", "The time of birth is unknown. Only the range of planetary positions over the day is shown. Houses, the ascendant, and precise aspects are unavailable.")] }
             if missing.contains(.birthCoordinates) { return [L10n.text("出生坐标未完整确认，保留星位及相位，不计算上升点与宫位。", "The birth coordinates are incomplete. Planetary positions and aspects are available; the ascendant and houses are not.")] }
@@ -321,13 +313,11 @@ enum ReadingPreparationPolicy {
         let subject = name.map { $0 + "的" } ?? "这次要使用资料的人的"
         let owner = name.map { $0 + "’s" } ?? "this person’s"
         switch gap.field {
-        case .name: return L10n.text("这次要使用谁的资料？可以选用匿名档案。", "Whose details should this reading use? You can choose an anonymous profile.")
+        case .alias: return L10n.text("这次要使用谁的资料？可以选用匿名档案。", "Whose details should this reading use? You can choose an anonymous profile.")
         case .birthDate: return L10n.text("\(subject)公历出生日期是哪一天？", "What is \(owner) Gregorian date of birth?")
         case .birthTimeZone: return L10n.text("\(subject)出生地采用哪个时区？请明确时区；不确定也可以直接说明。", "What was the time zone at \(owner) birthplace? It’s okay to say if you don’t know.")
         case .birthTime: return L10n.text("\(subject)当地出生时间是几点？不记得具体时刻也可以说明。", "What was \(owner) local time of birth? It’s okay to leave the exact time unknown.")
         case .gender: return L10n.text("\(subject)排盘性别是男还是女？不确定可说明。", "Which chart gender should be used for \(name ?? "this person")? You can leave it unknown.")
-        case .surname: return L10n.text("请确认\(subject)姓氏部分，先不自动拆姓名。", "Confirm \(owner) family name separately.")
-        case .givenName: return L10n.text("请确认\(subject)名字部分。", "Confirm \(owner) given name separately.")
         case .birthCoordinates: return L10n.text("请选择\(subject)出生地的省、市和区县，或确认已有出生坐标。", "Choose \(owner) birth province, city and district, or confirm the saved birth coordinates.")
         case .currentLocation: return L10n.text("请选择这次问事的起卦地点，用于当地真太阳时计算。", "Choose the casting place for this question to calculate local apparent solar time.")
         default: return L10n.text("请补充或确认\(subject)\(gap.field.title)。", "Please provide or confirm \(owner) \(gap.field.title.lowercased()).")

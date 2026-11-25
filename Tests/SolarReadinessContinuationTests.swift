@@ -44,13 +44,11 @@ final class SolarReadinessContinuationTests: XCTestCase {
         XCTAssertEqual(result.assessments.first?.blocking.first?.state, .explicitlyUnknown)
     }
 
-    func testZiweiAndChengguRequireBirthCoordinatesIndependentlyOfCastingPlace() {
+    func testZiweiRequiresBirthCoordinatesIndependentlyOfCastingPlace() {
         var person = location(); person.birthLatitude = nil; person.birthLongitude = nil
-        for method in [OracleMethod.ziwei, .chenggu] {
-            let result = ReadingPreparationPolicy.evaluate(plan: plan([method]), participants: [person], descriptors: descriptors, castingProfile: location())
-            XCTAssertFalse(result.canProceed)
-            XCTAssertTrue(result.assessments.first?.blocking.contains { $0.field == .birthCoordinates } == true)
-        }
+        let result = ReadingPreparationPolicy.evaluate(plan: plan([.ziwei]), participants: [person], descriptors: descriptors, castingProfile: location())
+        XCTAssertFalse(result.canProceed)
+        XCTAssertTrue(result.assessments.first?.blocking.contains { $0.field == .birthCoordinates } == true)
     }
 
     func testLegacyBirthDistrictRestorationAndWithdrawalAgreeWithCalculationReadiness() {
@@ -58,7 +56,7 @@ final class SolarReadinessContinuationTests: XCTestCase {
         person.birthLatitude = nil; person.birthLongitude = nil; person.birthDistrictCode = "110101"
         for field in [OracleField.birthPlace, .birthCoordinates] {
             person.unknownFields = [field]
-            for method in [OracleMethod.bazi, .ziwei, .chenggu] {
+            for method in [OracleMethod.bazi, .ziwei] {
                 person.declaredUnknownFields = []
                 let ready = ReadingPreparationPolicy.evaluate(plan: plan([method]), participants: [person], descriptors: descriptors)
                 XCTAssertTrue(ready.canProceed)
@@ -96,14 +94,12 @@ final class SolarReadinessContinuationTests: XCTestCase {
         XCTAssertTrue(ReadingContinuationPolicy.reusableResults(from: saved, for: candidate, methods: [.meihua]).isEmpty)
     }
 
-    func testChangedBirthLongitudeInvalidatesZiweiAndChengguWhileHistoryStaysIntact() {
-        for method in [OracleMethod.ziwei, .chenggu] {
-            let saved = run(method: method)
-            var candidate = saved.input; candidate.profile.birthLongitude = 75
-            XCTAssertTrue(ReadingContinuationPolicy.reusableResults(from: saved, for: candidate, methods: [method]).isEmpty)
-            XCTAssertEqual(saved.input.profile.birthLongitude, 116.4)
-            XCTAssertEqual(saved.results.first?.version, "2.0.0")
-        }
+    func testChangedBirthLongitudeInvalidatesZiweiWhileHistoryStaysIntact() {
+        let saved = run(method: .ziwei)
+        var candidate = saved.input; candidate.profile.birthLongitude = 75
+        XCTAssertTrue(ReadingContinuationPolicy.reusableResults(from: saved, for: candidate, methods: [.ziwei]).isEmpty)
+        XCTAssertEqual(saved.input.profile.birthLongitude, 116.4)
+        XCTAssertEqual(saved.results.first?.version, "2.0.0")
     }
 
     func testOldPlanDecodesWithoutNewCastingDraftAndNewDraftRoundTrips() throws {
@@ -120,7 +116,7 @@ final class SolarReadinessContinuationTests: XCTestCase {
         let numbers = run(method: .meihua, numbers: [8, 8, 6])
         var candidate = numbers.input; candidate.profile.declaredUnknownFields = [.numbers]
         XCTAssertTrue(ReadingContinuationPolicy.reusableResults(from: numbers, for: candidate, methods: [.meihua]).isEmpty)
-        for method in [OracleMethod.bazi, .ziwei, .chenggu] {
+        for method in [OracleMethod.bazi, .ziwei] {
             let saved = run(method: method)
             for field in [OracleField.birthDate, .birthTime, .birthTimeZone, .birthCoordinates] {
                 var next = saved.input; next.profile.declaredUnknownFields = [field]

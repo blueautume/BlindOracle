@@ -1,7 +1,7 @@
 import Foundation
 
 enum OracleMethod: String, Codable, CaseIterable, Identifiable, Sendable {
-    case bazi, ziwei, liuyao, meihua, qimen, xiaoliuren, chenggu, xingming, astrology, tarot
+    case bazi, ziwei, liuyao, meihua, qimen, xiaoliuren, astrology, tarot
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,8 +11,6 @@ enum OracleMethod: String, Codable, CaseIterable, Identifiable, Sendable {
         case .meihua: L10n.text("梅花易数", "Mei Hua Yi Shu")
         case .qimen: L10n.text("奇门遁甲", "Qi Men Dun Jia")
         case .xiaoliuren: L10n.text("小六壬", "Xiao Liu Ren")
-        case .chenggu: L10n.text("称骨", "Bone Weight Reading")
-        case .xingming: L10n.text("姓名五格", "Chinese Name Numerology")
         case .astrology: L10n.text("西方占星", "Western Astrology")
         case .tarot: L10n.text("塔罗牌", "Tarot")
         }
@@ -25,22 +23,28 @@ enum OracleMethod: String, Codable, CaseIterable, Identifiable, Sendable {
         case .meihua: "leaf"
         case .qimen: "safari"
         case .xiaoliuren: "hand.draw"
-        case .chenggu: "scalemass"
-        case .xingming: "character.book.closed"
         case .astrology: "moon.stars"
         case .tarot: "rectangle.on.rectangle.angled"
         }
     }
-    var usesPersonalProfile: Bool { [.bazi, .ziwei, .chenggu, .xingming, .astrology].contains(self) }
+    var usesPersonalProfile: Bool { [.bazi, .ziwei, .astrology].contains(self) }
 }
 
 enum OracleField: String, Codable, CaseIterable, Hashable, Sendable {
-    case name, surname, givenName, gender, birthDate, birthTime, birthPlace, birthTimeZone, birthCoordinates, currentLocation, numbers
+    case alias, gender, birthDate, birthTime, birthPlace, birthTimeZone, birthCoordinates, currentLocation, numbers
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        let raw = try value.decode(String.self)
+        // An old form can still be restored without its separate name fields.
+        if ["name", "surname", "givenName"].contains(raw) { self = .alias }
+        else if let field = Self(rawValue: raw) { self = field }
+        else { throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown profile field: \(raw)") }
+    }
+
     var title: String {
         switch self {
-        case .name: L10n.text("姓名", "Name")
-        case .surname: L10n.text("姓氏", "Family Name")
-        case .givenName: L10n.text("名字", "Given Name")
+        case .alias: L10n.text("代称", "Nickname")
         case .gender: L10n.text("排盘性别", "Chart Gender")
         case .birthDate: L10n.text("出生日期", "Date of Birth")
         case .birthTime: L10n.text("出生时间", "Time of Birth")
@@ -57,9 +61,7 @@ struct OracleProfile: Codable, Equatable, Identifiable, Sendable {
     static let defaultChinaTimeZoneID = "Asia/Shanghai"
 
     var id = UUID()
-    var displayName = ""
-    var familyName = ""
-    var givenName = ""
+    var alias: String? = nil
     var sex = "未提供"
     var birthDate: Date?
     var birthTimeKnown = true
@@ -73,28 +75,73 @@ struct OracleProfile: Codable, Equatable, Identifiable, Sendable {
     var currentTimeZoneID = Self.defaultChinaTimeZoneID
     var unknownFields: Set<OracleField> = []
     var updatedAt = Date()
-    var fullName: String { familyName + givenName }
-    var name: String? = nil
     var birthDateText: String? = nil
     var birthTimeText: String? = nil
     var declaredUnknownFields: Set<OracleField>? = []
-    var alias: String? = nil
     var isAnonymousRecord: Bool? = nil
     var birthDistrictCode: String? = nil
     var currentDistrictCode: String? = nil
-    var resolvedName: String {
-        [name ?? "", fullName, displayName].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty && !["我", "本人", "他人资料", "我的资料"].contains($0) }) ?? ""
-    }
+    private(set) var wasLegacySelfCandidate = false
+    var normalizedAlias: String { alias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
     var anonymousCode: String {
         let bytes = id.uuid
         let tail = UInt32(bytes.12) << 24 | UInt32(bytes.13) << 16 | UInt32(bytes.14) << 8 | UInt32(bytes.15)
         return String(format: "%04u", tail % 10_000)
     }
     var participantLabel: String {
-        if let alias = alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty { return alias }
-        let name = resolvedName
-        return name.isEmpty ? anonymousCode : name
+        normalizedAlias.isEmpty ? anonymousCode : normalizedAlias
+    }
+}
+
+extension OracleProfile {
+    private enum CodingKeys: String, CodingKey {
+        case id, alias, sex, birthDate, birthTimeKnown, birthTimeZoneID, birthPlace, birthLatitude, birthLongitude
+        case currentPlace, currentLatitude, currentLongitude, currentTimeZoneID, unknownFields, updatedAt
+        case birthDateText, birthTimeText, declaredUnknownFields, isAnonymousRecord, birthDistrictCode, currentDistrictCode
+    }
+
+    private enum LegacyNameKey: String, CodingKey { case name, displayName, familyName, givenName }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        sex = try values.decode(String.self, forKey: .sex)
+        birthDate = try values.decodeIfPresent(Date.self, forKey: .birthDate)
+        birthTimeKnown = try values.decode(Bool.self, forKey: .birthTimeKnown)
+        birthTimeZoneID = try values.decode(String.self, forKey: .birthTimeZoneID)
+        birthPlace = try values.decode(String.self, forKey: .birthPlace)
+        birthLatitude = try values.decodeIfPresent(Double.self, forKey: .birthLatitude)
+        birthLongitude = try values.decodeIfPresent(Double.self, forKey: .birthLongitude)
+        currentPlace = try values.decode(String.self, forKey: .currentPlace)
+        currentLatitude = try values.decodeIfPresent(Double.self, forKey: .currentLatitude)
+        currentLongitude = try values.decodeIfPresent(Double.self, forKey: .currentLongitude)
+        currentTimeZoneID = try values.decode(String.self, forKey: .currentTimeZoneID)
+        // Discard unknown flags for the retired name fields. Older versions
+        // tracked them separately from the participant's alias.
+        unknownFields = Set(try values.decode([String].self, forKey: .unknownFields).compactMap(OracleField.init(rawValue:)))
+        declaredUnknownFields = try values.decodeIfPresent([String].self, forKey: .declaredUnknownFields)
+            .map { Set($0.compactMap(OracleField.init(rawValue:))) }
+        updatedAt = try values.decode(Date.self, forKey: .updatedAt)
+        birthDateText = try values.decodeIfPresent(String.self, forKey: .birthDateText)
+        birthTimeText = try values.decodeIfPresent(String.self, forKey: .birthTimeText)
+        isAnonymousRecord = try values.decodeIfPresent(Bool.self, forKey: .isAnonymousRecord)
+        birthDistrictCode = try values.decodeIfPresent(String.self, forKey: .birthDistrictCode)
+        currentDistrictCode = try values.decodeIfPresent(String.self, forKey: .currentDistrictCode)
+        alias = try values.decodeIfPresent(String.self, forKey: .alias)
+        let legacy = try decoder.container(keyedBy: LegacyNameKey.self)
+        let legacyName = try legacy.decodeIfPresent(String.self, forKey: .name)
+        wasLegacySelfCandidate = legacy.contains(.displayName) && legacyName == nil && isAnonymousRecord != true
+        if normalizedAlias.isEmpty, !unknownFields.contains(.alias), declaredUnknownFields?.contains(.alias) != true {
+            let family = try legacy.decodeIfPresent(String.self, forKey: .familyName) ?? ""
+            let given = try legacy.decodeIfPresent(String.self, forKey: .givenName) ?? ""
+            let candidates = [
+                legacyName ?? "",
+                family + given,
+                try legacy.decodeIfPresent(String.self, forKey: .displayName) ?? ""
+            ]
+            alias = candidates.lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty && !["我", "本人", "他人资料", "我的资料"].contains($0) }
+        }
     }
 }
 

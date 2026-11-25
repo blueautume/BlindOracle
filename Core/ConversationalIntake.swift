@@ -4,7 +4,7 @@ struct IntakeAnswer {
     var updates: [ProfileUpdate] = []
     var clarification: String? = nil
     var pendingAnswer: String? = nil
-    var declinedName = false
+    var declinedAlias = false
 }
 
 enum ConversationalIntake {
@@ -24,21 +24,21 @@ enum ConversationalIntake {
 
     static func answer(_ text: String, plan: OraclePlan, profiles: [OracleProfile]) -> IntakeAnswer {
         guard let fields = plan.requestedFields, !fields.isEmpty else { return IntakeAnswer() }
-        if fields.contains(.name) {
-            if isUnknown(text) { return IntakeAnswer(declinedName: true) }
+        if fields.contains(.alias) {
+            if isUnknown(text) { return IntakeAnswer(declinedAlias: true) }
             if !ProfileDirectory.parseExplicitUpdates(in: text, profiles: profiles).isEmpty { return IntakeAnswer() }
-            let names = text.components(separatedBy: CharacterSet(charactersIn: "、，,；;\n和与"))
+            let aliases = text.components(separatedBy: CharacterSet(charactersIn: "、，,；;\n和与"))
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             let excluded = ["继续", "取消", "开始", "公历", "农历", "北京时间", "好的", "是的", "可以", "谢谢", "没问题", "朋友", "本人", "自己", "家人", "对象", "同事", "父亲", "母亲", "孩子", "男友", "女友"]
-            let valid = names.filter { matches(#"^(?:[\p{Han}]{2,6}|[A-Za-z][A-Za-z' -]{1,47})$"#, $0) && !excluded.contains(where: $0.contains) }
-            guard valid.count == names.count else { return IntakeAnswer() }
-            return IntakeAnswer(updates: valid.map { ProfileUpdate(name: $0) })
+            let valid = aliases.filter { matches(#"^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’ ·_\-]{0,47}$"#, $0) && !excluded.contains(where: $0.contains) }
+            guard valid.count == aliases.count else { return IntakeAnswer() }
+            return IntakeAnswer(updates: valid.map { ProfileUpdate(alias: $0) })
         }
         guard let id = plan.requestedProfileID, let person = profiles.first(where: { $0.id == id }) else { return IntakeAnswer() }
         let named = ProfileDirectory.parseExplicitUpdates(in: text, profiles: profiles)
-        if named.contains(where: { $0.name != person.resolvedName }) { return IntakeAnswer() }
+        if named.contains(where: { $0.id != id && $0.alias != person.alias }) { return IntakeAnswer() }
         if isUnknown(text) {
-            return IntakeAnswer(updates: [ProfileUpdate(id: id, name: person.resolvedName,
+            return IntakeAnswer(updates: [ProfileUpdate(id: id,
                                                        birthTimeKnown: fields.contains(.birthTime) ? false : nil, unknownFields: fields)])
         }
         let content = (plan.pendingAnswer.map { $0 + "，" } ?? "") + text
@@ -47,7 +47,7 @@ enum ConversationalIntake {
         }
         var updates: [ProfileUpdate] = []
         for field in fields {
-            var patch = ProfileUpdate(id: id, name: person.resolvedName)
+            var patch = ProfileUpdate(id: id)
             if field == .birthDate || field == .birthTime {
                 if content.contains("北京时间") || content.contains("东八区") { patch.birthTimeZoneID = "Asia/Shanghai" }
                 if field == .birthDate { patch.birthTime = clock(in: content) }
@@ -71,8 +71,6 @@ enum ConversationalIntake {
                 case .birthTimeZone: label = "出生时区"
                 case .birthPlace: label = "出生地"
                 case .gender: label = "性别"
-                case .surname: label = "姓氏"
-                case .givenName: label = "名字"
                 default: label = field.title
                 }
                 let englishLabel: String
@@ -81,16 +79,10 @@ enum ConversationalIntake {
                 case .birthTimeZone: englishLabel = "Birth time zone"
                 case .birthPlace: englishLabel = "Birthplace"
                 case .gender: englishLabel = "Sex"
-                case .surname: englishLabel = "Surname"
-                case .givenName: englishLabel = "Given name"
                 default: englishLabel = label
                 }
                 let fact = EnglishConversation.matches(content, #"\p{Latin}"#) ? "\(englishLabel): \(content)" : "\(label)：\(content)"
-                if person.resolvedName.isEmpty {
-                    updates += ProfileDirectory.parseContextualFields(in: fact, for: id)
-                } else {
-                    updates += ProfileDirectory.parseExplicitUpdates(in: "姓名：\(person.resolvedName)，\(fact)", profiles: profiles)
-                }
+                updates += ProfileDirectory.parseContextualFields(in: fact, for: id)
             }
             if patch.birthTime != nil || patch.birthTimeZoneID != nil || patch.birthLatitude != nil { updates.append(patch) }
         }
@@ -104,7 +96,6 @@ enum ConversationalIntake {
         for person in participants {
             lines.append("")
             lines.append(L10n.text("档案：\(person.participantLabel)", "Profile: \(person.participantLabel)"))
-            if !person.familyName.isEmpty || !person.givenName.isEmpty { lines.append(L10n.text("姓氏：\(person.familyName.isEmpty ? "未确定" : person.familyName)；名字：\(person.givenName.isEmpty ? "未确定" : person.givenName)", "Family name: \(person.familyName.isEmpty ? "Unknown" : person.familyName) · Given name: \(person.givenName.isEmpty ? "Unknown" : person.givenName)")) }
             let date: String
             if person.unknownFields.contains(.birthDate) { date = L10n.text("未确定", "Unknown") }
             else if let text = person.birthDateText { date = text }
