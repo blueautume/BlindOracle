@@ -198,12 +198,16 @@ struct GroupIntakeView: View {
             }
         }
         .sheet(isPresented: $choosingCastingLocation) {
-            ChinaDistrictPicker(title: L10n.text("选择起卦地点", "Choose the casting location")) { district in
+            ChinaDistrictPicker(title: L10n.text("选择起卦地点", "Choose the casting location"),
+                                onSelect: { district in
                 cancelCastingLocation()
                 casting.select(district)
                 error = nil
                 saveUnsubmittedDraft()
-            }
+            }, onSelectPlace: { place in
+                cancelCastingLocation()
+                applyCastingPlace(place)
+            })
         }
         .presentationDragIndicator(.visible)
     }
@@ -252,6 +256,10 @@ struct GroupIntakeView: View {
               let requestID = locationState.requestID, let place,
               locationState.finish(requestID: requestID) else { return }
         castingLocation.cancel()
+        applyCastingPlace(place)
+    }
+
+    private func applyCastingPlace(_ place: LocalPlace) {
         guard place.apply(to: &casting.profile, purpose: .current) else {
             locationError = LocationLookupError.unavailable.localizedDescription
             return
@@ -348,7 +356,11 @@ struct GroupIntakeView: View {
                     }.font(.system(size: 15, design: .serif)).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("castingLocationButton")
                 if let coordinates, TimeZone(identifier: casting.profile.currentTimeZoneID) != nil {
-                    Text(L10n.text("时区：\(casting.profile.currentTimeZoneID) · 经度 \(String(format: "%.4f", coordinates.longitude))°", "Time zone: \(casting.profile.currentTimeZoneID) · Longitude \(String(format: "%.4f", coordinates.longitude))°"))
+                    let latitude = String(format: "%.4f", coordinates.latitude)
+                    let longitude = String(format: "%.4f", coordinates.longitude)
+                    let zone = casting.profile.currentTimeZoneID
+                    Text(L10n.text("时区：\(zone) · 纬度 \(latitude)° · 经度 \(longitude)°",
+                                   "Time zone: \(zone) · Latitude \(latitude)° · Longitude \(longitude)°"))
                         .font(.system(size: 11)).foregroundStyle(InkTheme.secondary)
                         .accessibilityIdentifier("castingLocationSummary")
                     if casting.profile.currentDistrictCode != nil {

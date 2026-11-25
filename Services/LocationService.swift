@@ -4,13 +4,14 @@ import Combine
 import MapKit
 
 struct LocalPlace: Identifiable, Equatable, Sendable {
-    var id: String { name }
+    var id: String { catalogID ?? name }
     let name: String
     let latitude: Double
     let longitude: Double
     let timeZone: String
+    var catalogID: String? = nil
 
-    var displayName: String { ChinaDistrictCatalog.shared.displayName(for: nil, canonical: name) }
+    var displayName: String { ChinaDistrictCatalog.shared.displayName(for: catalogID, canonical: name) }
 }
 
 struct ChinaDistrict: Hashable, Identifiable, Sendable {
@@ -134,9 +135,9 @@ struct ChinaDistrictCatalog: Sendable {
     }
 
     func displayName(for districtID: String?, canonical: String) -> String {
-        guard AppLanguage.current.isEnglish else { return canonical }
+        guard AppLanguage.current.isEnglish, districtID?.hasPrefix("geonames:") != true else { return canonical }
         let district = districtID.flatMap { byID[$0] } ?? byFullName[canonical]
-        return district?.fullDisplayName ?? ChinaPlaceNames.english(canonical)
+        return district?.fullDisplayName ?? (canonical.contains(",") ? canonical : ChinaPlaceNames.english(canonical))
     }
 
     /// Accept a complete local district path, never a city-only name, partial
@@ -365,13 +366,13 @@ private enum ChinaPlaceNames {
 }
 
 enum LocationLookupError: LocalizedError {
-    case unavailable, districtCoordinatesUnavailable, outsideChina
+    case unavailable, districtCoordinatesUnavailable, timeZoneUnavailable
 
     var errorDescription: String? {
         switch self {
         case .unavailable: L10n.text("暂时无法确认当前位置，请重试或从地区列表选择。", "Your location couldn't be confirmed. Try again or choose a place from the list.")
         case .districtCoordinatesUnavailable: L10n.text("已保留所选地区，暂时无法核实经纬度。可以重试或另选地区。", "Your selection was kept, but its coordinates couldn't be confirmed. Try again or choose another place.")
-        case .outsideChina: L10n.text("当前定位仅支持中国地区。可以重试或从地区列表选择。", "Your current location is outside the supported regions. Try again or choose a place from the list.")
+        case .timeZoneUnavailable: L10n.text("暂时无法确认当前位置的时区。请选择城市或手动输入经纬度和时区。", "The local time zone couldn't be confirmed. Choose a city or enter coordinates and a time zone.")
         }
     }
 }
@@ -391,12 +392,12 @@ extension LocalPlace {
         case .birth:
             profile.birthPlace = name; profile.birthLatitude = latitude; profile.birthLongitude = longitude
             profile.birthTimeZoneID = timeZone
-            profile.birthDistrictCode = nil
+            profile.birthDistrictCode = catalogID
             fields = [.birthPlace, .birthCoordinates, .birthTimeZone]
         case .current:
             profile.currentPlace = name; profile.currentLatitude = latitude; profile.currentLongitude = longitude
             profile.currentTimeZoneID = timeZone
-            profile.currentDistrictCode = nil
+            profile.currentDistrictCode = catalogID
             fields = [.currentLocation]
         }
         profile.unknownFields.subtract(fields)
@@ -587,12 +588,13 @@ extension LocalPlace {
     private func resolve(_ location: CLLocation) async throws -> LocalPlace {
         if #available(iOS 26.0, *) {
             guard let request = MKReverseGeocodingRequest(location: location) else { throw LocationLookupError.unavailable }
-            request.preferredLocale = Locale(identifier: "zh_CN")
+            request.preferredLocale = AppLanguage.current.locale
             cancelGeocoding = { request.cancel() }
             let items = try await request.mapItems
             guard let item = items.first else { throw LocationLookupError.unavailable }
-            return try Self.currentPlace(name: item.addressRepresentations?.cityWithContext,
-                regionCode: item.addressRepresentations?.region?.identifier, coordinate: location.coordinate)
+            let address = item.addressRepresentations
+            return try Self.currentPlace(name: address?.cityWithContext(.full) ?? address?.regionName,
+                regionCode: address?.region?.identifier, timeZoneID: item.timeZone?.identifier, coordinate: location.coordinate)
         } else {
             return try await resolveLegacy(location)
         }
@@ -602,20 +604,26 @@ extension LocalPlace {
     private func resolveLegacy(_ location: CLLocation) async throws -> LocalPlace {
         let geocoder = CLGeocoder()
         cancelGeocoding = { geocoder.cancelGeocode() }
-        let values = try await geocoder.reverseGeocodeLocation(location, preferredLocale: Locale(identifier: "zh_CN"))
+        let values = try await geocoder.reverseGeocodeLocation(location, preferredLocale: AppLanguage.current.locale)
         guard let placemark = values.first else { throw LocationLookupError.unavailable }
-        let name = [placemark.administrativeArea, placemark.locality, placemark.subLocality]
-            .compactMap { $0 }.reduce(into: [String]()) { parts, part in
-                if parts.last != part { parts.append(part) }
-            }.joined()
-        return try Self.currentPlace(name: name, regionCode: placemark.isoCountryCode, coordinate: location.coordinate)
+        let domestic = placemark.isoCountryCode.flatMap(ChinaDistrictCatalog.timeZoneID(forCountryCode:)) != nil
+        let components = domestic
+            ? [placemark.administrativeArea, placemark.locality, placemark.subLocality]
+            : [placemark.locality, placemark.administrativeArea, placemark.country]
+        let name = components.compactMap { $0 }.reduce(into: [String]()) { parts, part in
+            if parts.last != part { parts.append(part) }
+        }.joined(separator: domestic && !AppLanguage.current.isEnglish ? "" : ", ")
+        return try Self.currentPlace(name: name, regionCode: placemark.isoCountryCode,
+            timeZoneID: placemark.timeZone?.identifier, coordinate: location.coordinate)
     }
 
-    static func currentPlace(name: String?, regionCode: String?, coordinate: CLLocationCoordinate2D) throws -> LocalPlace {
-        guard let regionCode else { throw LocationLookupError.unavailable }
-        guard let timeZone = ChinaDistrictCatalog.timeZoneID(forCountryCode: regionCode) else { throw LocationLookupError.outsideChina }
+    static func currentPlace(name: String?, regionCode: String?, timeZoneID: String? = nil,
+                             coordinate: CLLocationCoordinate2D) throws -> LocalPlace {
         guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
               CLLocationCoordinate2DIsValid(coordinate) else { throw LocationLookupError.unavailable }
+        let catalogZone = regionCode.flatMap(ChinaDistrictCatalog.timeZoneID(forCountryCode:))
+        let resolvedZone = timeZoneID.flatMap(TimeZone.init(identifier:))?.identifier
+        guard let timeZone = catalogZone ?? resolvedZone else { throw LocationLookupError.timeZoneUnavailable }
         return LocalPlace(name: name, latitude: coordinate.latitude, longitude: coordinate.longitude,
             timeZone: timeZone)
     }

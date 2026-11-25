@@ -1,0 +1,41 @@
+{
+  "source": "GeoNames",
+  "license": "https://creativecommons.org/licenses/by/4.0/",
+  "snapshot_date": "2026-11-25",
+  "schema_version": 1,
+  "excluded_region_codes": [
+    "CN",
+    "HK",
+    "MO",
+    "TW"
+  ],
+  "countries_and_regions": 242,
+  "cities_and_localities": 220917,
+  "timezone_identifiers": 390,
+  "search_keys": 268726,
+  "chinese_display_names": 31502,
+  "database_sha256": "c6bd870a0fef4015e4811fae1dd286ab3ac94b7c60a94c8e877b796964613ac1",
+  "database_bytes": 23900160,
+  "inputs": {
+    "cities500.zip": {
+      "url": "https://download.geonames.org/export/dump/cities500.zip",
+      "sha256": "62b4e0f53cbdeafc4644ed011857e70024047ad43dca2ae3bf30d503a0710476"
+    },
+    "countryInfo.txt": {
+      "url": "https://download.geonames.org/export/dump/countryInfo.txt",
+      "sha256": "79f8f59ea01cbb40438bf1856dd6c2ff201f03f8fc72d0530b2646aaf603ef04"
+    },
+    "admin1CodesASCII.txt": {
+      "url": "https://download.geonames.org/export/dump/admin1CodesASCII.txt",
+      "sha256": "2e4867f5397acb056ea26377601b57af37cb4c81399770225018e9e439e91ad3"
+    },
+    "admin2Codes.txt": {
+      "url": "https://download.geonames.org/export/dump/admin2Codes.txt",
+      "sha256": "d06471ff728a59dd494cb84d7c6512719f53f84e5694d1e6275590745a35e42d"
+    },
+    "alternateNamesV2.zip": {
+      "url": "https://download.geonames.org/export/dump/alternateNamesV2.zip",
+      "sha256": "a02d4c7b0fe30a9d012cc1cc078fc365dadc8a7022891a1e4d791ac5c6b77929"
+    }
+  }
+}

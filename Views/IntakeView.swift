@@ -113,17 +113,17 @@ struct ProfileFormDraft: Identifiable {
         setAvailability(.currentLocation, present: true)
     }
 
-    mutating func setBirthGPS(_ place: LocalPlace) {
+    mutating func setResolvedPlace(_ place: LocalPlace, purpose: LocationPurpose) {
         var located = profile
-        guard place.apply(to: &located, purpose: .birth) else { return }
-        changeBirthZone(to: located.birthTimeZoneID)
-        located.birthDistrictCode = nil
+        guard place.apply(to: &located, purpose: purpose) else { return }
+        switch purpose {
+        case .birth:
+            changeBirthZone(to: located.birthTimeZoneID)
+            editedFields.formUnion([.birthPlace, .birthCoordinates])
+        case .current:
+            editedFields.insert(.currentLocation)
+        }
         profile = located
-        editedFields.formUnion([.birthPlace, .birthCoordinates])
-    }
-
-    mutating func setCurrentGPS(_ place: LocalPlace) {
-        if place.apply(to: &profile, purpose: .current) { editedFields.insert(.currentLocation) }
     }
 
     mutating func setBirthCoordinates(latitude: Double?, longitude: Double?) {
@@ -377,30 +377,6 @@ struct ProfileEditor: View {
     }
 }
 
-private struct BirthTimeZonePicker: View {
-    let onSelect: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
-
-    private static let identifiers = ["UTC"] + TimeZone.knownTimeZoneIdentifiers.filter { $0 != "UTC" }
-
-    var body: some View {
-        NavigationStack {
-            List(Self.identifiers.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }, id: \.self) { identifier in
-                Button(identifier) { onSelect(identifier); dismiss() }
-                    .foregroundStyle(InkTheme.ink)
-            }
-            .searchable(text: $search, prompt: L10n.text("搜索时区名称", "Search time zones"))
-            .scrollContentBackground(.hidden).background(InkTheme.paper)
-            .navigationTitle(L10n.text("选择出生地时区", "Choose a birth time zone"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L10n.text("取消", "Cancel")) { dismiss() } }
-            }
-        }
-    }
-}
-
 private enum BirthDateCalendar: String {
     case gregorian = "公历"
     case lunar = "农历"
@@ -533,11 +509,17 @@ struct ProfileFieldsView: View {
         .sheet(item: $picker) { picker in
             switch picker {
             case .birthDistrict:
-                ChinaDistrictPicker(title: L10n.text("选择出生地", "Choose a birthplace")) { selectDistrict($0, purpose: .birth) }
+                ChinaDistrictPicker(title: L10n.text("选择出生地", "Choose a birthplace"),
+                                    onSelect: { selectDistrict($0, purpose: .birth) },
+                                    onSelectPlace: { selectPlace($0, purpose: .birth) })
             case .birthTimeZone:
-                BirthTimeZonePicker { draft.changeBirthZone(to: $0) }
+                LocationTimeZonePicker(title: L10n.text("选择出生地时区", "Choose a birth time zone")) {
+                    draft.changeBirthZone(to: $0)
+                }
             case .currentDistrict:
-                ChinaDistrictPicker(title: L10n.text("选择当前所在地", "Choose current location")) { selectDistrict($0, purpose: .current) }
+                ChinaDistrictPicker(title: L10n.text("选择当前所在地", "Choose current location"),
+                                    onSelect: { selectDistrict($0, purpose: .current) },
+                                    onSelectPlace: { selectPlace($0, purpose: .current) })
             case .date, .time:
                 BirthClockPicker(isDate: picker == .date, calendar: birthDateCalendar,
                                  value: draft.birthDate, timeZone: draft.birthZone) { value in
@@ -880,6 +862,11 @@ struct ProfileFieldsView: View {
         }
     }
 
+    private func selectPlace(_ place: LocalPlace, purpose: LocationPurpose) {
+        cancelLocation(purpose)
+        draft.setResolvedPlace(place, purpose: purpose)
+    }
+
     private func requestGPS(_ purpose: LocationPurpose) {
         cancelLocation(purpose)
         resolution(for: purpose).wrappedValue.waitingForGPS = true
@@ -890,10 +877,7 @@ struct ProfileFieldsView: View {
         let state = resolution(for: purpose)
         guard state.wrappedValue.waitingForGPS, let place else { return }
         state.wrappedValue.waitingForGPS = false
-        switch purpose {
-        case .birth: draft.setBirthGPS(place)
-        case .current: draft.setCurrentGPS(place)
-        }
+        draft.setResolvedPlace(place, purpose: purpose)
     }
 
     private func receiveGPSError(_ message: String?, purpose: LocationPurpose) {

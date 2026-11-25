@@ -237,6 +237,30 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertEqual(birthPlace.value as? String, "未填写")
     }
 
+    @MainActor func testWorldCitySearchSavesTheBirthplaceWithoutChangingCurrentLocation() {
+        let app = launchFreshApp()
+        openNewProfile(in: app)
+        let alias = app.textFields["profileAlias"]
+        alias.tap(); alias.typeText("Tokyo QA\n")
+        let birth = app.buttons["profileBirthPlace"]
+        let current = app.buttons["profileCurrentPlace"]
+        reveal(birth, in: app); birth.tap()
+        let world = element("openWorldCityPicker", in: app)
+        XCTAssertTrue(world.waitForExistence(timeout: 10)); world.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("Tokyo")
+        let tokyo = app.buttons["worldCity-1850147"]
+        XCTAssertTrue(tokyo.waitForExistence(timeout: 10)); tokyo.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "Tokyo"), object: birth)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
+        XCTAssertEqual(current.value as? String, "未填写")
+        saveProfile(in: app)
+        reopenProfile("Tokyo QA", in: app)
+        reveal(birth, in: app)
+        XCTAssertTrue((birth.value as? String)?.hasPrefix("Tokyo") == true)
+        XCTAssertEqual(current.value as? String, "未填写")
+    }
+
     @MainActor private func tapDistrictPath(_ identifiers: [String], in app: XCUIApplication) {
         for identifier in identifiers {
             let item = element(identifier, in: app)

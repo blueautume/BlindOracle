@@ -296,7 +296,7 @@ final class LocationServiceTests: XCTestCase {
     }
 
     @MainActor
-    func testGPSRequiresDomesticPlacemarkAndKeepsDeviceCoordinates() throws {
+    func testGPSUsesTheLocalTimeZoneAndKeepsDeviceCoordinates() throws {
         let point = CLLocationCoordinate2D(latitude: 22.3193, longitude: 114.1694)
         for (code, zone) in ["CN": "Asia/Shanghai", "HK": "Asia/Hong_Kong", "MO": "Asia/Macau", "TW": "Asia/Taipei"] {
             let resolved = try LocationService.currentPlace(name: "定位结果", regionCode: code, coordinate: point)
@@ -304,11 +304,58 @@ final class LocationServiceTests: XCTestCase {
             XCTAssertEqual(resolved.longitude, point.longitude)
             XCTAssertEqual(resolved.timeZone, zone)
         }
-        XCTAssertThrowsError(try LocationService.currentPlace(name: "东京都", regionCode: "JP", coordinate: point)) {
-            guard case LocationLookupError.outsideChina = $0 else { return XCTFail("Unexpected error: \($0)") }
+        let tokyo = CLLocationCoordinate2D(latitude: 35.6762, longitude: 139.6503)
+        let foreign = try LocationService.currentPlace(name: "东京，日本", regionCode: "JP",
+            timeZoneID: "Asia/Tokyo", coordinate: tokyo)
+        XCTAssertEqual(foreign.latitude, tokyo.latitude)
+        XCTAssertEqual(foreign.longitude, tokyo.longitude)
+        XCTAssertEqual(foreign.timeZone, "Asia/Tokyo")
+        XCTAssertThrowsError(try LocationService.currentPlace(name: "东京都", regionCode: "JP", coordinate: tokyo)) {
+            guard case LocationLookupError.timeZoneUnavailable = $0 else { return XCTFail("Unexpected error: \($0)") }
         }
+        XCTAssertThrowsError(try LocationService.currentPlace(name: "东京都", regionCode: "JP",
+            timeZoneID: "Invalid/Time_Zone", coordinate: tokyo))
         XCTAssertThrowsError(try LocationService.currentPlace(name: "位置未确认", regionCode: nil, coordinate: point))
         XCTAssertThrowsError(try LocationService.currentPlace(name: "   ", regionCode: "CN", coordinate: point))
+    }
+
+    func testBundledWorldCitiesResolveLocalNamesAndDistinguishSameNameCities() async throws {
+        let catalog = WorldCityCatalog.shared
+        let countries = try await catalog.countries()
+        XCTAssertGreaterThan(countries.count, 200)
+        XCTAssertTrue(countries.contains { $0.code == "JP" })
+
+        let japaneseCities = try await catalog.cities(countryCode: "JP")
+        let tokyo = try XCTUnwrap(japaneseCities.first { $0.id == 1850147 })
+        XCTAssertEqual(tokyo.timeZoneID, "Asia/Tokyo")
+        XCTAssertEqual(tokyo.latitude, 35.69, accuracy: 0.03)
+        XCTAssertEqual(tokyo.longitude, 139.69, accuracy: 0.06)
+        let chineseMatches = try await catalog.search("东京")
+        let japaneseMatches = try await catalog.search("東京")
+        XCTAssertTrue(chineseMatches.contains { $0.id == tokyo.id })
+        XCTAssertTrue(japaneseMatches.contains { $0.id == tokyo.id })
+
+        let massachusetts = try await catalog.search("Springfield, Massachusetts, US")
+        let missouri = try await catalog.search("Springfield, Missouri, US")
+        XCTAssertEqual(massachusetts.first?.timeZoneID, "America/New_York")
+        XCTAssertEqual(missouri.first?.timeZoneID, "America/Chicago")
+        XCTAssertNotEqual(massachusetts.first?.id, missouri.first?.id)
+
+        var draft = ProfileFormDraft(profile: OracleProfile())
+        let selected = LocalPlace(name: "Tokyo, Japan", latitude: tokyo.latitude, longitude: tokyo.longitude,
+                                  timeZone: tokyo.timeZoneID, catalogID: "geonames:\(tokyo.id)")
+        draft.setResolvedPlace(selected, purpose: .birth)
+        let saved = try draft.validatedProfile()
+        XCTAssertEqual(saved.birthDistrictCode, selected.catalogID)
+        XCTAssertEqual(saved.birthTimeZoneID, "Asia/Tokyo")
+        XCTAssertEqual(saved.birthLongitude, tokyo.longitude)
+        XCTAssertNil(saved.currentLongitude)
+
+        var casting = CastingLocationDraft(profile: saved)
+        XCTAssertTrue(selected.apply(to: &casting.profile, purpose: .current))
+        XCTAssertEqual(casting.profile.currentDistrictCode, selected.catalogID)
+        XCTAssertEqual(TrueSolarClock.castingCoordinates(profile: casting.profile)?.longitude, tokyo.longitude)
+        XCTAssertNil(casting.profile.birthLongitude)
     }
 
     @MainActor

@@ -84,3 +84,29 @@ e521f37da2043cac45a4b5649b2b3672db7d1a383ba9f9858186364531f9829a  HK.zip
 1508943612c55514b5b7e49ce28d58286893b6440d7c22dbb95baae349e5489d  MO.zip
 9778036daf11637b0fb3105a3de3670a09f725ad812ea6a3bc02223d84e7c6d7  TW.zip
 f5a6cd869a7a2430945d5181cb350e586125c566e5b4682dd7ce009b2c4daa36  no-country.zip (supplement source; not needed to rebuild the tracked points)
+
+BlindOracle offline world city catalog
+
+World city and locality records, administrative labels, country and region
+labels and alternate names are adapted from GeoNames (CC BY 4.0):
+https://www.geonames.org/
+https://creativecommons.org/licenses/by/4.0/
+https://download.geonames.org/export/dump/readme.txt
+
+The 2026-11-25 snapshot joins cities500.zip with countryInfo.txt,
+admin1CodesASCII.txt, admin2Codes.txt and alternateNamesV2.zip by source keys.
+The catalog keeps source GeoNames IDs, WGS84 point coordinates and the
+per-place IANA timezone identifier. Administrative names are combined for
+display, and selected current local, Chinese and English names are indexed for search.
+The four codes covered by the existing China district catalog (CN, HK, MO, TW)
+are excluded from this world city supplement. The two catalogs are separate.
+
+These points represent localities. They do not identify an exact birth
+location or street address. GeoNames cities500 contains populated places
+and administrative seats, so it does not include every village or territory.
+The bundled data is an offline snapshot and is provided as-is.
+
+The bundled world-cities.manifest.json records the date, counts, file URLs,
+input SHA-256 values and the resulting SQLite checksum. With the pinned input
+files available locally, rebuild without network access:
+python3 Scripts/generate_world_cities.py <directory with inputs> --snapshot-date 2026-11-25

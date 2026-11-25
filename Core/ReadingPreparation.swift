@@ -318,7 +318,7 @@ enum ReadingPreparationPolicy {
         case .birthTimeZone: return L10n.text("\(subject)出生地采用哪个时区？请明确时区；不确定也可以直接说明。", "What was the time zone at \(owner) birthplace? It’s okay to say if you don’t know.")
         case .birthTime: return L10n.text("\(subject)当地出生时间是几点？不记得具体时刻也可以说明。", "What was \(owner) local time of birth? It’s okay to leave the exact time unknown.")
         case .gender: return L10n.text("\(subject)排盘性别是男还是女？不确定可说明。", "Which chart gender should be used for \(name ?? "this person")? You can leave it unknown.")
-        case .birthCoordinates: return L10n.text("请选择\(subject)出生地的省、市和区县，或确认已有出生坐标。", "Choose \(owner) birth province, city and district, or confirm the saved birth coordinates.")
+        case .birthCoordinates: return L10n.text("请选择\(subject)出生地，或确认已有出生坐标。", "Choose \(owner) birthplace, or confirm the saved birth coordinates.")
         case .currentLocation: return L10n.text("请选择这次问事的起卦地点，用于当地真太阳时计算。", "Choose the casting place for this question to calculate local apparent solar time.")
         default: return L10n.text("请补充或确认\(subject)\(gap.field.title)。", "Please provide or confirm \(owner) \(gap.field.title.lowercased()).")
         }
