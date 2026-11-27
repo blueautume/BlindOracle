@@ -119,8 +119,11 @@ final class TrueSolarBaziTests: XCTestCase {
         XCTAssertEqual(result[3], "癸巳")
     }
 
-    func testUnknownBirthTimeKeepsPossibleSolarDatesAndDoesNotExposeAUniqueChart() async throws {
+    func testUnknownBirthTimeUsesEnteredDateEvenWhenKnownTimeFallsOnPreviousSolarDay() async throws {
         var person = profile()
+        let known = try pillars(await calculate(person))
+        XCTAssertEqual(known[2], "乙亥")
+        XCTAssertEqual(known[3], "丁亥")
         person.birthTimeKnown = false
         person.unknownFields.insert(.birthTime)
         let first = await calculate(person)
@@ -129,12 +132,9 @@ final class TrueSolarBaziTests: XCTestCase {
         XCTAssertEqual(first.result.status, .partial)
         XCTAssertNil(first.rawPillars)
         XCTAssertEqual(first.result.rows, second.result.rows)
-        XCTAssertEqual(value(first.result, "日柱"), "_")
+        XCTAssertEqual(value(first.result, "日柱"), "丙子")
         XCTAssertEqual(value(first.result, "时柱"), "_")
-        XCTAssertTrue(first.previewPillars?.hasSuffix(" _ _") == true)
-        let days = try XCTUnwrap(first.result.evidence.first { $0.id == "bazi-possible-day-pillars" }?.statement)
-        XCTAssertTrue(days.contains("乙亥"))
-        XCTAssertTrue(days.contains("丙子"))
+        XCTAssertEqual(first.previewPillars, "\(known[0]) \(known[1]) 丙子 _")
         XCTAssertFalse(first.result.rows.contains { $0.label.hasPrefix("大运") })
     }
 

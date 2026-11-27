@@ -68,7 +68,7 @@ enum BaziBirthLocation {
 
 struct BaziCalculation: Sendable {
     let result: OracleResult
-    /// A complete set of original Chinese pillars for copying.
+    /// A complete set of original Chinese pillars.
     let rawPillars: String?
     let partialPillars: String?
     var previewPillars: String? { rawPillars ?? partialPillars }
@@ -79,7 +79,7 @@ struct BaziCalculation: Sendable {
 /// LunarSwift reference objects never escape to the UI or another actor.
 actor TrueSolarBaziEngine {
     static let shared = TrueSolarBaziEngine()
-    static let resultVersion = "2.1.0"
+    static let resultVersion = "2.2.0"
     private let utc = TimeZone(secondsFromGMT: 0)!
     private let termZone = TimeZone(secondsFromGMT: 28_800)!
 
@@ -105,7 +105,7 @@ actor TrueSolarBaziEngine {
         let hasTime = profile.birthTimeKnown && !profile.unknownFields.contains(.birthTime)
             && profile.declaredUnknownFields?.contains(.birthTime) != true
         if !hasTime {
-            return uncertainTime(profile: profile, birth: birth, longitude: point.longitude, calendar: calendar, asOf: asOf)
+            return uncertainTime(profile: profile, birth: birth, calendar: calendar, asOf: asOf)
         }
         return complete(profile: profile, birth: birth, longitude: point.longitude)
     }
@@ -174,7 +174,7 @@ actor TrueSolarBaziEngine {
         return BaziCalculation(result: result, rawPillars: pillars.joined(separator: " "), partialPillars: nil, previewPlaceholder: "")
     }
 
-    private func uncertainTime(profile: OracleProfile, birth: Date, longitude: Double, calendar: Calendar, asOf: Date?) -> BaziCalculation {
+    private func uncertainTime(profile: OracleProfile, birth: Date, calendar: Calendar, asOf: Date?) -> BaziCalculation {
         guard let interval = calendar.dateInterval(of: .day, for: birth) else {
             return unavailable(L10n.text("无法确认出生日期在当地时区的范围。", "The birth date's range in its local time zone cannot be confirmed."))
         }
@@ -183,26 +183,15 @@ actor TrueSolarBaziEngine {
         let early = firstLunar.eightChar
         let late = solar(last, zone: termZone).lunar.eightChar
         early.sect = 2; late.sect = 2
-        let firstApparent = TrueSolarTime.apparentDate(at: first, longitude: longitude)
-        let lastApparent = TrueSolarTime.apparentDate(at: last, longitude: longitude)
-        var solarCalendar = Calendar(identifier: .gregorian)
-        solarCalendar.timeZone = utc
-        var cursor = solarCalendar.startOfDay(for: firstApparent)
-        let lastDay = solarCalendar.startOfDay(for: lastApparent)
-        var days: [String] = []
-        while cursor <= lastDay {
-            let chart = solar(cursor, zone: utc).lunar.eightChar
-            chart.sect = 2
-            if !days.contains(chart.day) { days.append(chart.day) }
-            guard let next = solarCalendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = next
-        }
+        let civilDate = solar(first, zone: calendar.timeZone)
+        let civilChart = civilDate.lunar.eightChar
+        civilChart.sect = 2
         let pillars = [early.year == late.year ? early.year : "_", early.month == late.month ? early.month : "_",
-                       days.count == 1 ? days[0] : "_", "_"]
+                       civilChart.day, "_"]
         let displayed = pillars.map { NativeCalendar.stemBranch($0) }
         var rows: [OracleRow] = []
         let gender = chartGender(profile)
-        let timeLimit = L10n.text("出生时辰未确定，完整八字待定。", "Birth time is unknown; the complete Four Pillars are pending.")
+        let timeLimit = L10n.text("出生时辰未确定，日柱按填写的出生日期计算，时柱以 _ 显示。", "Birth time is unknown. The day pillar uses the entered birth date and the hour pillar is shown as _.")
         var limits = [timeLimit]
         if let gender, let asOf {
             let nextJie = physicalDate(firstLunar.nextJie.solar)
@@ -212,22 +201,18 @@ actor TrueSolarBaziEngine {
             limits.append(L10n.text("排盘性别未确定，本次不输出起运与大运。", "Chart gender is unknown, so luck cycles and their start are unavailable."))
         }
         rows += [
-            .init(L10n.text("排盘口径", "Chart rules"), rules),
-            .init(L10n.text("公历日期", "Gregorian date"), solar(birth, zone: calendar.timeZone).ymd + " · " + profile.birthTimeZoneID),
-            .init(L10n.text("真太阳日期范围", "Apparent-solar date range"), solar(firstApparent, zone: utc).ymd + " – " + solar(lastApparent, zone: utc).ymd),
+            .init(L10n.text("排盘口径", "Chart rules"),
+                  L10n.text("日柱按填写的出生日期 · 年月柱按实际交节", "Entered birth date for the day pillar · actual solar-term instants for year and month")),
+            .init(L10n.text("公历日期", "Gregorian date"), civilDate.ymd + " · " + profile.birthTimeZoneID),
             .init(L10n.text("年柱", "Year pillar"), displayed[0]),
             .init(L10n.text("月柱", "Month pillar"), displayed[1]),
             .init(L10n.text("日柱", "Day pillar"), displayed[2]),
             .init(L10n.text("时柱", "Hour pillar"), "_")
         ]
-        var evidence = [OracleEvidence(id: "bazi-unknown-time", statement: L10n.text("按出生地民用日期的完整实际时间范围枚举真太阳日期；未用保存的中午或其他占位时刻代替真实出生时辰。", "The full actual interval of the local civil date determines the possible apparent-solar dates. A saved noon or other placeholder is never treated as the real birth time."), strength: 0.1, topic: "uncertainty")]
+        var evidence = [OracleEvidence(id: "bazi-unknown-time", statement: L10n.text("日柱按填写的出生日期计算；年、月柱及大运按出生地当天的实际时刻范围判断。", "The day pillar uses the entered birth date. Year, month and luck cycles use the possible instants of that local day."), strength: 0.1, topic: "uncertainty")]
         if early.year != late.year || early.month != late.month {
             let year = candidates(early.year, late.year), month = candidates(early.month, late.month)
             evidence.append(.init(id: "bazi-term-boundary", statement: L10n.text("交节日候选年柱为\(year)，月柱为\(month)。", "Solar-term day candidates: year pillar \(year), month pillar \(month)."), topic: "uncertainty"))
-        }
-        if days.count > 1 {
-            let possibleDays = days.map { NativeCalendar.stemBranch($0) }.joined(separator: " / ")
-            evidence.append(.init(id: "bazi-possible-day-pillars", statement: L10n.text("真太阳时跨日，日柱候选为\(possibleDays)。", "Apparent solar time crosses a date boundary. Possible day pillars: \(possibleDays)."), topic: "uncertainty"))
         }
         let result = OracleResult(method: .bazi, version: Self.resultVersion, status: .partial,
                                   headline: displayed.joined(separator: " "),
@@ -417,6 +402,6 @@ actor TrueSolarBaziEngine {
          L10n.text("真太阳时按出生经度与NOAA/Meeus均时差本地计算；地区坐标是代表点，临近换日、时辰或交节边界时需核对出生地点和原始钟表记录。", "Apparent solar time uses birth longitude and the on-device NOAA/Meeus equation of time. Area coordinates are representative points; verify the original birthplace and clock record near day, hour or term boundaries.")]
     }
     private var provenance: String {
-        "6tail/lunar-swift MIT · NOAA/Meeus equation of time · on-device apparent-solar day/hour + fixed UTC+08:00 physical solar terms"
+        "6tail/lunar-swift MIT · NOAA/Meeus equation of time · apparent-solar day/hour when birth time is known · fixed UTC+08:00 physical solar terms"
     }
 }

@@ -67,10 +67,13 @@ final class ProfileEditingUITests: XCTestCase {
         let clearTime = app.buttons["clearProfileBirthTime"]
         reveal(clearTime, in: app); clearTime.tap()
         reveal(preview, in: app)
-        // The local day can start on the preceding apparent solar day in Urumqi.
-        let yearAndMonth = urumqiPillars.split(separator: " ").prefix(2).map(String.init)
-        waitForValue((yearAndMonth + ["_", "_"]).joined(separator: " "), of: preview)
-        XCTAssertFalse(copy.exists)
+        // With no time, the day pillar follows the entered civil date, 1995-01-01.
+        let partialPillars = "甲戌 丙子 壬辰 _"
+        waitForValue(partialPillars, of: preview)
+        reveal(copy, in: app)
+        XCTAssertTrue(copy.isEnabled)
+        copy.tap()
+        pasteCopiedBazi(partialPillars, in: app)
 
         let clearDate = app.buttons["clearProfileBirthDate"]
         reveal(clearDate, in: app); clearDate.tap()
