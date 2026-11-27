@@ -432,7 +432,7 @@ struct ProfileFieldsView: View {
     @State private var birthDateCalendar: BirthDateCalendar = .gregorian
     @State private var birthResolution = LocationResolution()
     @State private var currentResolution = LocationResolution()
-    @State private var baziPreview: (input: BaziPreviewInput, pillars: String?, guidance: String)?
+    @State private var baziPreview: (input: BaziPreviewInput, displayPillars: String?, rawPillars: String?, guidance: String)?
     @State private var copiedBaziInput: BaziPreviewInput?
 
     /// Only birth inputs belong to a birth chart. The alias, sex and current-location
@@ -573,7 +573,7 @@ struct ProfileFieldsView: View {
             }
             let calculation = await TrueSolarBaziEngine.shared.calculate(profile: profile)
             guard !Task.isCancelled, baziPreviewInput == input else { return }
-            baziPreview = (input, calculation.rawPillars, calculation.previewPlaceholder)
+            baziPreview = (input, calculation.previewPillars, calculation.rawPillars, calculation.previewPlaceholder)
         }
         .task(id: copiedBaziInput) {
             guard let copied = copiedBaziInput else { return }
@@ -590,7 +590,7 @@ struct ProfileFieldsView: View {
     private var baziPreviewRow: some View {
         let input = baziPreviewInput
         let preview = baziPreview?.input == input ? baziPreview : nil
-        let pillars = preview?.pillars
+        let pillars = preview?.displayPillars
         let value = pillars ?? preview?.guidance ?? (input.hasBirthDate
             ? L10n.text("正在计算八字", "Calculating BaZi")
             : L10n.text("请填写出生日期", "Enter a birth date"))
@@ -613,10 +613,10 @@ struct ProfileFieldsView: View {
             .accessibilityValue(value)
             .accessibilityHint(L10n.text("按出生地真太阳时自动计算，随出生资料更新。", "Calculated using true solar time at the birthplace and updated with the birth details."))
             .accessibilityIdentifier("profileBaziPreview")
-            if let pillars {
+            if let rawPillars = preview?.rawPillars {
                 Button {
                     guard baziPreviewInput == input else { return }
-                    UIPasteboard.general.string = pillars
+                    UIPasteboard.general.string = rawPillars
                     copiedBaziInput = input
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")

@@ -372,10 +372,8 @@ enum ReadingContinuationPolicy {
         case .bazi, .ziwei, .astrology:
             guard sameBirth(oldPerson, newPerson) else { return false }
             let hasTime = oldPerson.birthTimeKnown && !effectiveUnknowns(oldPerson).contains(.birthTime)
-            if method == .ziwei || (method == .bazi && hasTime) {
-                guard oldPerson.sex == newPerson.sex, sameUnknowns([.gender], oldPerson, newPerson) else { return false }
-            }
             if [.bazi, .ziwei].contains(method) {
+                guard oldPerson.sex == newPerson.sex, sameUnknowns([.gender], oldPerson, newPerson) else { return false }
                 let fields: Set<OracleField> = [.birthCoordinates, .birthPlace]
                 guard sameUnknowns(fields, oldPerson, newPerson),
                       (oldPerson.declaredUnknownFields ?? []).intersection(fields) == (newPerson.declaredUnknownFields ?? []).intersection(fields) else { return false }
@@ -383,6 +381,9 @@ enum ReadingContinuationPolicy {
                 let newCoordinates = BaziBirthLocation.coordinates(for: newPerson)
                 guard oldCoordinates?.latitude == newCoordinates?.latitude,
                       oldCoordinates?.longitude == newCoordinates?.longitude else { return false }
+            }
+            if method == .bazi, !hasTime {
+                return original.castingDate == candidate.castingDate
             }
             if method == .ziwei {
                 return original.castingDate == candidate.castingDate && oldPerson.currentTimeZoneID == newPerson.currentTimeZoneID

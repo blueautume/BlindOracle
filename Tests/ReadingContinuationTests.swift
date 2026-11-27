@@ -423,15 +423,17 @@ final class ReadingContinuationTests: XCTestCase {
         assertInvalidates([.bazi, .ziwei]) { $0.profile.declaredUnknownFields = [.birthPlace] }
     }
 
-    func testUnknownBirthTimeUsesTheCalendarDayButStillDependsOnBirthCoordinates() {
+    func testUnknownBirthTimeUsesTheCalendarDayAndCalculatesLuckForTheQuestionDate() {
         var original = completeReading(); original.input.profile.birthTimeKnown = false
         // Ziwei cannot have a valid saved chart without a known time.
         original.results.removeAll { $0.method == .ziwei }
         assertInvalidates([], from: original) {
             $0.profile.birthDate = $0.profile.birthDate?.addingTimeInterval(3600)
-            $0.profile.sex = "女"
         }
+        assertInvalidates([.bazi], from: original) { $0.profile.sex = "女" }
+        assertInvalidates([.bazi], from: original) { $0.profile.declaredUnknownFields = [.gender] }
         assertInvalidates([.bazi], from: original) { $0.profile.birthLatitude = 40 }
+        assertInvalidates([.bazi, .liuyao, .qimen, .xiaoliuren], from: original) { $0.castingDate.addTimeInterval(3600) }
         assertInvalidates([.bazi, .astrology], from: original) {
             $0.profile.birthDate = $0.profile.birthDate?.addingTimeInterval(86400)
         }

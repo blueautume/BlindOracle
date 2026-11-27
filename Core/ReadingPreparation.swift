@@ -271,8 +271,13 @@ enum ReadingPreparationPolicy {
         switch method {
         case .bazi:
             var limits: [String] = []
-            if missing.contains(.birthTime) { limits.append(L10n.text("出生时辰未确定，仅保留年、月、日柱的必要候选；真太阳时可能跨日，不固定日柱，不输出时柱、起运与大运。", "The birth hour is unknown. Possible year, month and day pillars are shown; true solar time can cross midnight. No unique day or hour pillar, or luck cycles, is assumed.")) }
-            else if missing.contains(.gender) { limits.append(L10n.text("排盘性别未确定，本次不输出起运与大运。", "The chart gender is unknown, so luck cycles are unavailable.")) }
+            if missing.contains(.birthTime) {
+                limits.append(L10n.text(
+                    "出生时辰未确定，年、月、日柱保留必要候选。排盘性别确定时，起运与交运按可能范围计算。",
+                    "The birth time is unknown. Year, month and day pillar candidates are retained where needed. When chart gender is known, luck cycle start and transition times are calculated as ranges."))
+            } else if missing.contains(.gender) {
+                limits.append(L10n.text("排盘性别未确定，本次不输出起运与大运。", "The chart gender is unknown, so luck cycles are unavailable."))
+            }
             return limits
         case .astrology:
             if missing.contains(.birthTime) { return [L10n.text("出生时刻未确定，只列全天星位区间，不输出宫位、上升点与精确相位。", "The time of birth is unknown. Only the range of planetary positions over the day is shown. Houses, the ascendant, and precise aspects are unavailable.")] }

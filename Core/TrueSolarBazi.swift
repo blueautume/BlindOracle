@@ -68,8 +68,10 @@ enum BaziBirthLocation {
 
 struct BaziCalculation: Sendable {
     let result: OracleResult
-    /// Original Chinese four pillars, independent of the interface language.
+    /// A complete set of original Chinese pillars for copying.
     let rawPillars: String?
+    let partialPillars: String?
+    var previewPillars: String? { rawPillars ?? partialPillars }
     let previewPlaceholder: String
 }
 
@@ -77,10 +79,11 @@ struct BaziCalculation: Sendable {
 /// LunarSwift reference objects never escape to the UI or another actor.
 actor TrueSolarBaziEngine {
     static let shared = TrueSolarBaziEngine()
+    static let resultVersion = "2.1.0"
     private let utc = TimeZone(secondsFromGMT: 0)!
     private let termZone = TimeZone(secondsFromGMT: 28_800)!
 
-    func calculate(profile: OracleProfile) async -> BaziCalculation {
+    func calculate(profile: OracleProfile, asOf: Date? = nil) async -> BaziCalculation {
         guard !profile.unknownFields.contains(.birthDate),
               profile.declaredUnknownFields?.contains(.birthDate) != true,
               let birth = profile.birthDate, birth.timeIntervalSince1970.isFinite else {
@@ -102,7 +105,7 @@ actor TrueSolarBaziEngine {
         let hasTime = profile.birthTimeKnown && !profile.unknownFields.contains(.birthTime)
             && profile.declaredUnknownFields?.contains(.birthTime) != true
         if !hasTime {
-            return uncertainTime(profile: profile, birth: birth, longitude: point.longitude, calendar: calendar)
+            return uncertainTime(profile: profile, birth: birth, longitude: point.longitude, calendar: calendar, asOf: asOf)
         }
         return complete(profile: profile, birth: birth, longitude: point.longitude)
     }
@@ -149,11 +152,10 @@ actor TrueSolarBaziEngine {
         rows.append(.init(L10n.text("五行表层计数", "Unweighted Five Element counts"),
                           NativeCalendar.elements.enumerated().map { "\(NativeCalendar.element($0.offset)) \(counts[$0.element] ?? 0)" }.joined(separator: " · ")))
         var limitations = baseLimitations
-        let hasGender = !profile.unknownFields.contains(.gender)
-            && profile.declaredUnknownFields?.contains(.gender) != true && ["男", "女"].contains(profile.sex)
-        if hasGender {
+        let gender = chartGender(profile)
+        if let gender {
             // Preserve the actual birth-to-Jie interval and physical month pillar.
-            let yun = termChart.getYun(gender: profile.sex == "男" ? 1 : 0, sect: 2)
+            let yun = termChart.getYun(gender: gender, sect: 2)
             rows.append(.init(L10n.text("起运", "Luck cycle start"),
                               L10n.text("\(yun.startYear)年\(yun.startMonth)月\(yun.startDay)日后 · \(yun.forward ? "顺排" : "逆排")",
                                         "In \(yun.startYear) years, \(yun.startMonth) months, \(yun.startDay) days · \(yun.forward ? "forward" : "backward")")))
@@ -165,19 +167,20 @@ actor TrueSolarBaziEngine {
         } else {
             limitations.append(L10n.text("排盘性别未确定，本次未输出起运与大运。", "Chart gender is unknown, so luck cycles and their start are unavailable."))
         }
-        let result = OracleResult(method: .bazi, version: "2.0.0", status: hasGender ? .complete : .partial,
+        let result = OracleResult(method: .bazi, version: Self.resultVersion, status: gender != nil ? .complete : .partial,
                                   headline: pillars.map { NativeCalendar.stemBranch($0) }.joined(separator: " "), rows: rows,
                                   evidence: [.init(id: "bazi-day-master", statement: L10n.text("真太阳时日主\(dayMaster)，实际交节月支\(month.suffix(1))；未把缺少某行等同于需要补某行。", "The apparent-solar Day Master is \(NativeCalendar.stemBranch(dayMaster)); the month branch follows the actual solar-term instant. A missing element alone does not imply a need to add it."), topic: "personal")],
                                   limitations: limitations, provenance: provenance)
-        return BaziCalculation(result: result, rawPillars: pillars.joined(separator: " "), previewPlaceholder: "")
+        return BaziCalculation(result: result, rawPillars: pillars.joined(separator: " "), partialPillars: nil, previewPlaceholder: "")
     }
 
-    private func uncertainTime(profile: OracleProfile, birth: Date, longitude: Double, calendar: Calendar) -> BaziCalculation {
+    private func uncertainTime(profile: OracleProfile, birth: Date, longitude: Double, calendar: Calendar, asOf: Date?) -> BaziCalculation {
         guard let interval = calendar.dateInterval(of: .day, for: birth) else {
             return unavailable(L10n.text("无法确认出生日期在当地时区的范围。", "The birth date's range in its local time zone cannot be confirmed."))
         }
         let first = interval.start, last = interval.end.addingTimeInterval(-1)
-        let early = solar(first, zone: termZone).lunar.eightChar
+        let firstLunar = solar(first, zone: termZone).lunar
+        let early = firstLunar.eightChar
         let late = solar(last, zone: termZone).lunar.eightChar
         early.sect = 2; late.sect = 2
         let firstApparent = TrueSolarTime.apparentDate(at: first, longitude: longitude)
@@ -194,29 +197,181 @@ actor TrueSolarBaziEngine {
             guard let next = solarCalendar.date(byAdding: .day, value: 1, to: cursor) else { break }
             cursor = next
         }
-        let rows: [OracleRow] = [
+        let pillars = [early.year == late.year ? early.year : "_", early.month == late.month ? early.month : "_",
+                       days.count == 1 ? days[0] : "_", "_"]
+        let displayed = pillars.map { NativeCalendar.stemBranch($0) }
+        var rows: [OracleRow] = []
+        let gender = chartGender(profile)
+        let timeLimit = L10n.text("出生时辰未确定，完整八字待定。", "Birth time is unknown; the complete Four Pillars are pending.")
+        var limits = [timeLimit]
+        if let gender, let asOf {
+            let nextJie = physicalDate(firstLunar.nextJie.solar)
+            rows += uncertainLuckRows(birthDay: interval, jie: nextJie, gender: gender, asOf: asOf)
+            limits.append(L10n.text("大运按出生当天可能的时刻计算，交运范围采用 UTC+08:00。", "Luck cycles use the possible birth times that day. Transition ranges use UTC+08:00."))
+        } else if gender == nil {
+            limits.append(L10n.text("排盘性别未确定，本次不输出起运与大运。", "Chart gender is unknown, so luck cycles and their start are unavailable."))
+        }
+        rows += [
             .init(L10n.text("排盘口径", "Chart rules"), rules),
             .init(L10n.text("公历日期", "Gregorian date"), solar(birth, zone: calendar.timeZone).ymd + " · " + profile.birthTimeZoneID),
             .init(L10n.text("真太阳日期范围", "Apparent-solar date range"), solar(firstApparent, zone: utc).ymd + " – " + solar(lastApparent, zone: utc).ymd),
-            .init(L10n.text("年柱", "Year pillar"), candidates(early.year, late.year)),
-            .init(L10n.text("月柱", "Month pillar"), candidates(early.month, late.month)),
-            .init(L10n.text("日柱", "Day pillar"), days.map { NativeCalendar.stemBranch($0) }.joined(separator: L10n.text(" / 候选 ", " / possible "))),
-            .init(L10n.text("时柱", "Hour pillar"), L10n.text("未知，未计算", "Unknown"))
+            .init(L10n.text("年柱", "Year pillar"), displayed[0]),
+            .init(L10n.text("月柱", "Month pillar"), displayed[1]),
+            .init(L10n.text("日柱", "Day pillar"), displayed[2]),
+            .init(L10n.text("时柱", "Hour pillar"), "_")
         ]
-        let placeholder = L10n.text("出生时辰不确定，完整八字待定。", "Birth time is uncertain; the complete Four Pillars are pending.")
-        let result = OracleResult(method: .bazi, version: "2.0.0", status: .partial,
-                                  headline: (early.year != late.year || early.month != late.month) ? L10n.text("出生在交节日 · 四柱候选待定", "Solar-term transition date · pillar candidates remain uncertain") : placeholder,
+        var evidence = [OracleEvidence(id: "bazi-unknown-time", statement: L10n.text("按出生地民用日期的完整实际时间范围枚举真太阳日期；未用保存的中午或其他占位时刻代替真实出生时辰。", "The full actual interval of the local civil date determines the possible apparent-solar dates. A saved noon or other placeholder is never treated as the real birth time."), strength: 0.1, topic: "uncertainty")]
+        if early.year != late.year || early.month != late.month {
+            let year = candidates(early.year, late.year), month = candidates(early.month, late.month)
+            evidence.append(.init(id: "bazi-term-boundary", statement: L10n.text("交节日候选年柱为\(year)，月柱为\(month)。", "Solar-term day candidates: year pillar \(year), month pillar \(month)."), topic: "uncertainty"))
+        }
+        if days.count > 1 {
+            let possibleDays = days.map { NativeCalendar.stemBranch($0) }.joined(separator: " / ")
+            evidence.append(.init(id: "bazi-possible-day-pillars", statement: L10n.text("真太阳时跨日，日柱候选为\(possibleDays)。", "Apparent solar time crosses a date boundary. Possible day pillars: \(possibleDays)."), topic: "uncertainty"))
+        }
+        let result = OracleResult(method: .bazi, version: Self.resultVersion, status: .partial,
+                                  headline: displayed.joined(separator: " "),
                                   rows: rows,
-                                  evidence: [.init(id: "bazi-unknown-time", statement: L10n.text("按出生地民用日期的完整实际时间范围枚举真太阳日期；未用保存的中午或其他占位时刻代替真实出生时辰。", "The full actual interval of the local civil date determines the possible apparent-solar dates. A saved noon or other placeholder is never treated as the real birth time."), strength: 0.1, topic: "uncertainty")],
-                                  limitations: [placeholder, L10n.text("日柱可能随真太阳日期跨日而变化；未输出时柱、五行单一计数、起运或大运。", "The day pillar can change across apparent-solar midnight. No hour pillar, single element count, or luck cycles are provided.")] + baseLimitations,
+                                  evidence: evidence, limitations: limits + baseLimitations,
                                   provenance: provenance)
-        return BaziCalculation(result: result, rawPillars: nil, previewPlaceholder: placeholder)
+        return BaziCalculation(result: result, rawPillars: nil, partialPillars: pillars.joined(separator: " "), previewPlaceholder: timeLimit)
+    }
+
+    private struct LuckScenario {
+        let forward: Bool
+        let pillars: [String]
+        let startingAge: ClosedRange<Int>
+        let starts: [ClosedRange<Date>]
+
+        // Zero means the first cycle might not have started yet.
+        func possibleSteps(at date: Date) -> [Int] {
+            starts.indices.filter { step in
+                (step == 0 || starts[step - 1].lowerBound <= date) && date < starts[step].upperBound
+            }
+        }
+
+        func currentPillar(for step: Int) -> String {
+            step == 0 ? L10n.text("尚未起运", "Before the first luck cycle") : NativeCalendar.stemBranch(pillars[step - 1])
+        }
+    }
+
+    private func uncertainLuckRows(birthDay: DateInterval, jie: Date, gender: Int, asOf: Date) -> [OracleRow] {
+        let segments = birthDay.start < jie && jie < birthDay.end
+            ? [DateInterval(start: birthDay.start, end: jie), DateInterval(start: jie, end: birthDay.end)]
+            : [birthDay]
+        let birthYear = solar(birthDay.start, zone: termZone).year
+        let queryYear = solar(asOf, zone: termZone).year
+        let displayedSteps = 8
+        let stepCount = max(displayedSteps + 1, (queryYear - birthYear) / 10 + 2)
+        let scenarios = segments.map { luckScenario(births: $0, gender: gender, stepCount: stepCount) }
+        let steps = scenarios.map { $0.possibleSteps(at: asOf) }
+        let before = L10n.text("交节前", "Before the solar term")
+        let after = L10n.text("交节后", "After the solar term")
+        let labels = scenarios.count == 2 ? [before, after] : [""]
+        var candidates: [String] = []
+        var transitions: [String] = []
+        var detail: [OracleRow] = []
+        for (index, scenario) in scenarios.enumerated() {
+            let prefix = labels[index].isEmpty ? "" : labels[index] + " · "
+            for step in steps[index] {
+                let pillar = scenario.currentPillar(for: step)
+                if !candidates.contains(pillar) { candidates.append(pillar) }
+            }
+            if let first = steps[index].first {
+                transitions.append(prefix + luckDateRange(scenario.starts[first]))
+            }
+            let direction = scenario.forward ? L10n.text("顺排", "forward") : L10n.text("逆排", "backward")
+            detail.append(.init(prefix + L10n.text("起运年龄范围", "Starting age range"),
+                                luckAgeRange(scenario.startingAge) + " · " + direction))
+            for step in 0..<displayedSteps {
+                let pillar = NativeCalendar.stemBranch(scenario.pillars[step])
+                detail.append(.init(prefix + L10n.text("大运第 \(step + 1) 步", "Luck cycle \(step + 1)"),
+                                    pillar + " · " + luckDateRange(scenario.starts[step])))
+            }
+        }
+        guard !candidates.isEmpty else { return detail }
+        let currentLabel = candidates.count == 1
+            ? L10n.text("当前大运", "Current luck cycle") : L10n.text("当前大运候选", "Possible current luck cycles")
+        let transitionLabel = candidates.count == 1
+            ? L10n.text("下次换运日期范围", "Next transition date range") : L10n.text("相关换运日期范围", "Relevant transition date ranges")
+        let queryDate = solar(asOf, zone: termZone).ymd
+        return [
+            .init(currentLabel, candidates.joined(separator: " / ") + " · " + L10n.text("截至本次问事 \(queryDate)", "As of this reading, \(queryDate)")),
+            .init(transitionLabel, transitions.joined(separator: " / "))
+        ] + detail
+    }
+
+    private func luckScenario(births: DateInterval, gender: Int, stepCount: Int) -> LuckScenario {
+        let first = solar(births.start, zone: termZone).lunar.eightChar.getYun(gender: gender, sect: 2)
+        let pillars = (1...stepCount).map { step in DaYun(yun: first, index: (step - 1) % 60 + 1).ganZhi }
+        let firstAge = luckAgeInHours(first)
+        var ages = firstAge...firstAge
+        var starts: [ClosedRange<Date>] = []
+        var cursor = births.start
+        while cursor < births.end {
+            let seconds = cursor.timeIntervalSince1970
+            let nextMinute = Date(timeIntervalSince1970: (floor(seconds / 60) + 1) * 60)
+            let next = min(births.end, nextMinute)
+            let yun = cursor == births.start ? first : solar(cursor, zone: termZone).lunar.eightChar.getYun(gender: gender, sect: 2)
+            let age = luckAgeInHours(yun)
+            ages = min(ages.lowerBound, age)...max(ages.upperBound, age)
+            let start = yun.startSolar
+            // Sect 2 keeps a constant offset in each clock minute. Calendar clamping
+            // can shift window extrema, so carry each minute through each anniversary.
+            let remainingSeconds = next.timeIntervalSince(cursor) - 1
+            for step in 0..<stepCount {
+                let earliest = physicalDate(start.nextYear(years: step * 10))
+                let latest = earliest.addingTimeInterval(remainingSeconds)
+                if step == starts.count {
+                    starts.append(earliest...latest)
+                } else {
+                    let bounds = starts[step]
+                    starts[step] = min(bounds.lowerBound, earliest)...max(bounds.upperBound, latest)
+                }
+            }
+            cursor = next
+        }
+        return LuckScenario(forward: first.forward, pillars: pillars, startingAge: ages, starts: starts)
+    }
+
+    private func luckAgeInHours(_ yun: Yun) -> Int {
+        ((yun.startYear * 12 + yun.startMonth) * 30 + yun.startDay) * 24 + yun.startHour
+    }
+
+    private func luckAgeRange(_ ages: ClosedRange<Int>) -> String {
+        let showHours = ages.lowerBound != ages.upperBound && ages.lowerBound / 24 == ages.upperBound / 24
+        func age(_ hours: Int) -> String {
+            let days = hours / 24
+            let years = days / 360, months = days / 30 % 12, remainingDays = days % 30
+            if showHours {
+                let remainingHours = hours % 24
+                return L10n.text("\(years)年\(months)个月\(remainingDays)天\(remainingHours)小时", "\(years)y \(months)m \(remainingDays)d \(remainingHours)h")
+            }
+            return L10n.text("\(years)年\(months)个月\(remainingDays)天", "\(years)y \(months)m \(remainingDays)d")
+        }
+        let first = age(ages.lowerBound), last = age(ages.upperBound)
+        return first == last ? first : L10n.text("\(first) 至 \(last)", "\(first) to \(last)")
+    }
+
+    private func luckDateRange(_ dates: ClosedRange<Date>) -> String {
+        let first = solar(dates.lowerBound, zone: termZone)
+        let last = solar(dates.upperBound, zone: termZone)
+        if first.ymd == last.ymd && dates.lowerBound != dates.upperBound {
+            return L10n.text("\(first.ymdhms) 至 \(last.ymdhms)", "\(first.ymdhms) to \(last.ymdhms)")
+        }
+        return first.ymd == last.ymd ? first.ymd : L10n.text("\(first.ymd) 至 \(last.ymd)", "\(first.ymd) to \(last.ymd)")
     }
 
     private func unavailable(_ message: String) -> BaziCalculation {
         var result = NativeCalendar.unavailable(.bazi, message)
-        result.version = "2.0.0"
-        return BaziCalculation(result: result, rawPillars: nil, previewPlaceholder: message)
+        result.version = Self.resultVersion
+        return BaziCalculation(result: result, rawPillars: nil, partialPillars: nil, previewPlaceholder: message)
+    }
+
+    private func chartGender(_ profile: OracleProfile) -> Int? {
+        guard !profile.unknownFields.contains(.gender), profile.declaredUnknownFields?.contains(.gender) != true,
+              ["男", "女"].contains(profile.sex) else { return nil }
+        return profile.sex == "男" ? 1 : 0
     }
 
     /// Input range validation happens before this helper; corrected clock dates
@@ -226,6 +381,13 @@ actor TrueSolarBaziEngine {
         calendar.timeZone = zone
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         return Solar(year: c.year!, month: c.month!, day: c.day!, hour: c.hour!, minute: c.minute!, second: c.second!)
+    }
+
+    private func physicalDate(_ solar: Solar) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = termZone
+        return calendar.date(from: DateComponents(year: solar.year, month: solar.month, day: solar.day,
+                                                  hour: solar.hour, minute: solar.minute, second: solar.second))!
     }
 
     private func candidates(_ first: String, _ last: String) -> String {

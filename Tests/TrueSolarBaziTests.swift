@@ -129,10 +129,12 @@ final class TrueSolarBaziTests: XCTestCase {
         XCTAssertEqual(first.result.status, .partial)
         XCTAssertNil(first.rawPillars)
         XCTAssertEqual(first.result.rows, second.result.rows)
-        let days = try XCTUnwrap(value(first.result, "日柱"))
+        XCTAssertEqual(value(first.result, "日柱"), "_")
+        XCTAssertEqual(value(first.result, "时柱"), "_")
+        XCTAssertTrue(first.previewPillars?.hasSuffix(" _ _") == true)
+        let days = try XCTUnwrap(first.result.evidence.first { $0.id == "bazi-possible-day-pillars" }?.statement)
         XCTAssertTrue(days.contains("乙亥"))
         XCTAssertTrue(days.contains("丙子"))
-        XCTAssertTrue(value(first.result, "时柱")?.contains("未知") == true)
         XCTAssertFalse(first.result.rows.contains { $0.label.hasPrefix("大运") })
     }
 

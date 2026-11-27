@@ -64,6 +64,14 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertEqual(preview.value as? String, urumqiPillars)
         capture("true-solar-bazi-readonly-preview", in: app)
 
+        let clearTime = app.buttons["clearProfileBirthTime"]
+        reveal(clearTime, in: app); clearTime.tap()
+        reveal(preview, in: app)
+        // The local day can start on the preceding apparent solar day in Urumqi.
+        let yearAndMonth = urumqiPillars.split(separator: " ").prefix(2).map(String.init)
+        waitForValue((yearAndMonth + ["_", "_"]).joined(separator: " "), of: preview)
+        XCTAssertFalse(copy.exists)
+
         let clearDate = app.buttons["clearProfileBirthDate"]
         reveal(clearDate, in: app); clearDate.tap()
         reveal(preview, in: app)

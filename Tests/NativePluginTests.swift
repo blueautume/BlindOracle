@@ -29,13 +29,32 @@ final class NativePluginTests: XCTestCase {
         let result = try await BaziPlugin().calculate(request)
         XCTAssertTrue(result.headline.contains("乙酉 戊子 辛巳 壬辰"))
     }
-    func testUnknownBirthTimeDoesNotInventHourOrFortune() async throws {
+    func testUnknownBirthTimeShowsLuckRangeAndCurrentStepWithoutInventingAnHourPillar() async throws {
         var request = input()
         request.profile.birthTimeKnown = false
+        // Shanghai was observing summer time, so this civil day starts at
+        // 23:00 on June 14 in the fixed UTC+08:00 solar-term calendar.
+        request.profile.birthDate = ISO8601DateFormatter().date(from: "1990-06-15T12:00:00+09:00")!
         let result = try await BaziPlugin().calculate(request)
         XCTAssertEqual(result.status, .partial)
-        XCTAssertEqual(value(result, "时柱"), "未知，未计算")
-        XCTAssertFalse(result.rows.contains { $0.label.hasPrefix("大运") })
+        XCTAssertEqual(value(result, "时柱"), "_")
+        XCTAssertEqual(value(result, "大运第 1 步"), "癸未 · 1997-09-16 至 1998-01-14")
+        XCTAssertEqual(value(result, "下次换运日期范围"), "2027-09-16 至 2028-01-14")
+        XCTAssertTrue(value(result, "当前大运")?.hasPrefix("乙酉") == true)
+
+        request.castingDate = ISO8601DateFormatter().date(from: "2027-11-15T12:00:00+08:00")!
+        let during = try await BaziPlugin().calculate(request)
+        XCTAssertNil(value(during, "当前大运"))
+        XCTAssertTrue(value(during, "当前大运候选")?.hasPrefix("乙酉 / 丙戌") == true)
+        XCTAssertEqual(value(during, "相关换运日期范围"), "2027-09-16 至 2028-01-14")
+
+        request.castingDate = ISO8601DateFormatter().date(from: "2028-02-15T12:00:00+08:00")!
+        let after = try await BaziPlugin().calculate(request)
+        XCTAssertTrue(value(after, "当前大运")?.hasPrefix("丙戌") == true)
+
+        request.castingDate = ISO8601DateFormatter().date(from: "1997-11-15T12:00:00+08:00")!
+        let firstTransition = try await BaziPlugin().calculate(request)
+        XCTAssertTrue(value(firstTransition, "当前大运候选")?.hasPrefix("尚未起运 / 癸未") == true)
     }
     func testMeihuaThreeNumbersAndChangedLine() async throws {
         var request = input()
@@ -120,10 +139,13 @@ final class NativePluginTests: XCTestCase {
         request.profile.birthTimeKnown = false
         let result = try await BaziPlugin().calculate(request)
         XCTAssertEqual(result.status, .partial)
-        XCTAssertTrue(value(result, "月柱")?.contains("己丑") == true)
-        XCTAssertTrue(value(result, "月柱")?.contains("庚寅") == true)
-        XCTAssertEqual(value(result, "时柱"), "未知，未计算")
-        XCTAssertFalse(result.rows.contains { $0.label.hasPrefix("大运") })
+        XCTAssertEqual(value(result, "年柱"), "_")
+        XCTAssertEqual(value(result, "月柱"), "_")
+        XCTAssertEqual(value(result, "时柱"), "_")
+        XCTAssertTrue(value(result, "交节前 · 大运第 1 步")?.hasPrefix("戊子") == true)
+        XCTAssertTrue(value(result, "交节后 · 大运第 1 步")?.hasPrefix("辛卯") == true)
+        XCTAssertTrue(value(result, "交节前 · 起运年龄范围")?.hasSuffix("逆排") == true)
+        XCTAssertTrue(value(result, "交节后 · 起运年龄范围")?.hasSuffix("顺排") == true)
     }
     func testAllDateBasedPluginsRejectOutOfRange() async throws {
         var request = input()
