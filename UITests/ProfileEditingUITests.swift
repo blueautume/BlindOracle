@@ -64,13 +64,19 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertEqual(preview.value as? String, urumqiPillars)
         capture("true-solar-bazi-readonly-preview", in: app)
 
+        reveal(copy, in: app)
+        let previewTrailingX = preview.frame.maxX
+        let copyTrailingX = copy.frame.maxX
         let clearTime = app.buttons["clearProfileBirthTime"]
         reveal(clearTime, in: app); clearTime.tap()
+        XCTAssertTrue(copy.exists)
         reveal(preview, in: app)
         // With no time, the day pillar follows the entered civil date, 1995-01-01.
-        let partialPillars = "甲戌 丙子 壬辰 _"
+        let partialPillars = "甲戌 丙子 壬辰 __"
         waitForValue(partialPillars, of: preview)
         reveal(copy, in: app)
+        XCTAssertEqual(preview.frame.maxX, previewTrailingX, accuracy: 1)
+        XCTAssertEqual(copy.frame.maxX, copyTrailingX, accuracy: 1)
         XCTAssertTrue(copy.isEnabled)
         copy.tap()
         pasteCopiedBazi(partialPillars, in: app)

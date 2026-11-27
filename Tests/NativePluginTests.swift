@@ -37,7 +37,7 @@ final class NativePluginTests: XCTestCase {
         request.profile.birthDate = ISO8601DateFormatter().date(from: "1990-06-15T12:00:00+09:00")!
         let result = try await BaziPlugin().calculate(request)
         XCTAssertEqual(result.status, .partial)
-        XCTAssertEqual(value(result, "时柱"), "_")
+        XCTAssertEqual(value(result, "时柱"), "__")
         XCTAssertEqual(value(result, "大运第 1 步"), "癸未 · 1997-09-16 至 1998-01-14")
         XCTAssertEqual(value(result, "下次换运日期范围"), "2027-09-16 至 2028-01-14")
         XCTAssertTrue(value(result, "当前大运")?.hasPrefix("乙酉") == true)
@@ -139,9 +139,9 @@ final class NativePluginTests: XCTestCase {
         request.profile.birthTimeKnown = false
         let result = try await BaziPlugin().calculate(request)
         XCTAssertEqual(result.status, .partial)
-        XCTAssertEqual(value(result, "年柱"), "_")
-        XCTAssertEqual(value(result, "月柱"), "_")
-        XCTAssertEqual(value(result, "时柱"), "_")
+        XCTAssertEqual(value(result, "年柱"), "__")
+        XCTAssertEqual(value(result, "月柱"), "__")
+        XCTAssertEqual(value(result, "时柱"), "__")
         XCTAssertTrue(value(result, "交节前 · 大运第 1 步")?.hasPrefix("戊子") == true)
         XCTAssertTrue(value(result, "交节后 · 大运第 1 步")?.hasPrefix("辛卯") == true)
         XCTAssertTrue(value(result, "交节前 · 起运年龄范围")?.hasSuffix("逆排") == true)

@@ -589,9 +589,11 @@ struct ProfileFieldsView: View {
 
     private var baziPreviewRow: some View {
         let input = baziPreviewInput
-        let preview = baziPreview?.input == input ? baziPreview : nil
-        let pillars = preview?.pillars
-        let value = pillars ?? preview?.guidance ?? (input.hasBirthDate
+        // Keep the row and its trailing button in place while updating this chart.
+        let shownPreview = input.hasBirthDate && baziPreview?.input.profileID == input.profileID ? baziPreview : nil
+        let pillars = shownPreview?.pillars
+        let isCurrent = shownPreview?.input == input
+        let value = pillars ?? (isCurrent ? shownPreview?.guidance : nil) ?? (input.hasBirthDate
             ? L10n.text("正在计算八字", "Calculating BaZi")
             : L10n.text("请填写出生日期", "Enter a birth date"))
         let copied = copiedBaziInput == input
@@ -613,11 +615,11 @@ struct ProfileFieldsView: View {
             .accessibilityValue(value)
             .accessibilityHint(L10n.text("随出生资料自动更新。时辰留空时，日柱按填写的出生日期计算。", "Updates automatically with birth details. When birth time is blank, the day pillar uses the entered birth date."))
             .accessibilityIdentifier("profileBaziPreview")
-            if let pillars {
+            if pillars != nil {
                 Button {
-                    guard baziPreviewInput == input else { return }
+                    guard let preview = baziPreview, preview.input == baziPreviewInput, let pillars = preview.pillars else { return }
                     UIPasteboard.general.string = pillars
-                    copiedBaziInput = input
+                    copiedBaziInput = preview.input
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 14))
@@ -626,6 +628,7 @@ struct ProfileFieldsView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(!isCurrent)
                 .accessibilityLabel(copied ? L10n.text("已复制八字", "BaZi copied") : L10n.text("复制八字", "Copy BaZi"))
                 .accessibilityIdentifier("copyProfileBazi")
             }

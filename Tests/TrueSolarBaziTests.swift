@@ -133,8 +133,12 @@ final class TrueSolarBaziTests: XCTestCase {
         XCTAssertNil(first.rawPillars)
         XCTAssertEqual(first.result.rows, second.result.rows)
         XCTAssertEqual(value(first.result, "日柱"), "丙子")
-        XCTAssertEqual(value(first.result, "时柱"), "_")
-        XCTAssertEqual(first.previewPillars, "\(known[0]) \(known[1]) 丙子 _")
+        XCTAssertEqual(value(first.result, "时柱"), "__")
+        XCTAssertEqual(first.previewPillars, "\(known[0]) \(known[1]) 丙子 __")
+        let english = await AppLanguage.$override.withValue(.english) {
+            await TrueSolarBaziEngine.shared.calculate(profile: person)
+        }
+        XCTAssertEqual(value(english.result, "Hour pillar"), "__")
         XCTAssertFalse(first.result.rows.contains { $0.label.hasPrefix("大运") })
     }
 

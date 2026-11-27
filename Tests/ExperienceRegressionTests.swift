@@ -252,7 +252,7 @@ final class ExperienceRegressionTests: XCTestCase {
         let latest = try XCTUnwrap(store.runs.last)
         XCTAssertFalse(latest.input.profile.birthTimeKnown)
         XCTAssertEqual(latest.results.first?.status, .partial)
-        XCTAssertEqual(latest.results.first?.rows.first { $0.label == "时柱" }?.value, "_")
+        XCTAssertEqual(latest.results.first?.rows.first { $0.label == "时柱" }?.value, "__")
         XCTAssertTrue(store.messages.last?.content.contains("三柱") == true)
         XCTAssertEqual(store.runs.first?.input.profile.birthTimeKnown, true)
     }
@@ -266,7 +266,7 @@ final class ExperienceRegressionTests: XCTestCase {
         let input = OracleInput(question: question, profile: person, seed: 41, subject: "本人", participants: [person])
         var result = try await BaziPlugin().calculate(input)
         result.participantID = person.id; result.participantName = person.participantLabel
-        XCTAssertNotEqual(result.rows.first { $0.label == "时柱" }?.value, "_")
+        XCTAssertNotEqual(result.rows.first { $0.label == "时柱" }?.value, "__")
         XCTAssertTrue(result.rows.contains { $0.label.hasPrefix("大运") })
         let run = OracleRun(input: input, plan: plan, results: [result])
         let anchor = ChatMessage(role: .assistant, content: "此前按已知时刻解读。", kind: .reading, runID: run.id)
@@ -298,7 +298,7 @@ final class ExperienceRegressionTests: XCTestCase {
         XCTAssertNotEqual(recalculated.id, result.id)
         XCTAssertFalse(latest.input.profile.birthTimeKnown)
         XCTAssertEqual(recalculated.status, .partial)
-        XCTAssertEqual(recalculated.rows.first { $0.label == "时柱" }?.value, "_")
+        XCTAssertEqual(recalculated.rows.first { $0.label == "时柱" }?.value, "__")
         XCTAssertTrue(recalculated.rows.contains { $0.label == "大运第 1 步" })
         XCTAssertFalse(recalculated.rows.contains { $0.label == "起运" || $0.label == "交运公历" })
         XCTAssertTrue(restarted.messages.last?.content.contains("三柱") == true)

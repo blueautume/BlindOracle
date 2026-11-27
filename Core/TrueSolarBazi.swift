@@ -79,7 +79,7 @@ struct BaziCalculation: Sendable {
 /// LunarSwift reference objects never escape to the UI or another actor.
 actor TrueSolarBaziEngine {
     static let shared = TrueSolarBaziEngine()
-    static let resultVersion = "2.2.0"
+    static let resultVersion = "2.2.1"
     private let utc = TimeZone(secondsFromGMT: 0)!
     private let termZone = TimeZone(secondsFromGMT: 28_800)!
 
@@ -186,12 +186,13 @@ actor TrueSolarBaziEngine {
         let civilDate = solar(first, zone: calendar.timeZone)
         let civilChart = civilDate.lunar.eightChar
         civilChart.sect = 2
-        let pillars = [early.year == late.year ? early.year : "_", early.month == late.month ? early.month : "_",
-                       civilChart.day, "_"]
-        let displayed = pillars.map { NativeCalendar.stemBranch($0) }
+        let missingPillar = "__"
+        let pillars = [sharedCharacters(early.year, late.year), sharedCharacters(early.month, late.month),
+                       civilChart.day, missingPillar]
+        let displayed = pillars.map { $0 == missingPillar ? $0 : NativeCalendar.stemBranch($0) }
         var rows: [OracleRow] = []
         let gender = chartGender(profile)
-        let timeLimit = L10n.text("出生时辰未确定，日柱按填写的出生日期计算，时柱以 _ 显示。", "Birth time is unknown. The day pillar uses the entered birth date and the hour pillar is shown as _.")
+        let timeLimit = L10n.text("出生时辰未确定，日柱按填写的出生日期计算，时柱显示为 __。", "Birth time is unknown. The day pillar uses the entered birth date and the hour pillar is shown as __.")
         var limits = [timeLimit]
         if let gender, let asOf {
             let nextJie = physicalDate(firstLunar.nextJie.solar)
@@ -207,7 +208,7 @@ actor TrueSolarBaziEngine {
             .init(L10n.text("年柱", "Year pillar"), displayed[0]),
             .init(L10n.text("月柱", "Month pillar"), displayed[1]),
             .init(L10n.text("日柱", "Day pillar"), displayed[2]),
-            .init(L10n.text("时柱", "Hour pillar"), "_")
+            .init(L10n.text("时柱", "Hour pillar"), displayed[3])
         ]
         var evidence = [OracleEvidence(id: "bazi-unknown-time", statement: L10n.text("日柱按填写的出生日期计算；年、月柱及大运按出生地当天的实际时刻范围判断。", "The day pillar uses the entered birth date. Year, month and luck cycles use the possible instants of that local day."), strength: 0.1, topic: "uncertainty")]
         if early.year != late.year || early.month != late.month {
@@ -378,6 +379,9 @@ actor TrueSolarBaziEngine {
     private func candidates(_ first: String, _ last: String) -> String {
         first == last ? NativeCalendar.stemBranch(first)
             : L10n.text("交节前\(first) / 交节后\(last)", "Before: \(NativeCalendar.stemBranch(first)) / after: \(NativeCalendar.stemBranch(last))")
+    }
+    private func sharedCharacters(_ first: String, _ last: String) -> String {
+        String(zip(first, last).map { early, late in early == late ? early : "_" })
     }
     private func elements(_ pillar: String) -> String {
         (LunarUtil.WU_XING_GAN[String(pillar.prefix(1))] ?? "") + (LunarUtil.WU_XING_ZHI[String(pillar.suffix(1))] ?? "")
