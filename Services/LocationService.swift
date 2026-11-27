@@ -380,7 +380,7 @@ enum LocationLookupError: LocalizedError {
         switch self {
         case .unavailable: L10n.text("暂时无法确认当前位置，请重试或从地区列表选择。", "Your location couldn't be confirmed. Try again or choose a place from the list.")
         case .districtCoordinatesUnavailable: L10n.text("已保留所选地区，暂时无法核实经纬度。可以重试或另选地区。", "Your selection was kept, but its coordinates couldn't be confirmed. Try again or choose another place.")
-        case .timeZoneUnavailable: L10n.text("暂时无法确认当前位置的时区。请选择城市或手动输入经纬度和时区。", "The local time zone couldn't be confirmed. Choose a city or enter coordinates and a time zone.")
+        case .timeZoneUnavailable: L10n.text("暂时无法确认当前位置的时区。请重试定位或选择附近城市。", "The local time zone couldn't be confirmed. Try locating again or choose a nearby city.")
         }
     }
 }

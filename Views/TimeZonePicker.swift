@@ -9,13 +9,8 @@ struct PlacePicker: View {
     var body: some View {
         NavigationStack {
             browsePage(.countries)
-                .navigationDestination(for: PlaceDestination.self) { destination in
-                    switch destination {
-                    case let .browse(scope):
-                        browsePage(scope)
-                    case .coordinates:
-                        ManualCoordinatePicker(onSelect: select)
-                    }
+                .navigationDestination(for: PlaceScope.self) { scope in
+                    browsePage(scope)
                 }
         }
         .tint(InkTheme.cinnabar)
@@ -47,11 +42,6 @@ private enum PlaceScope: Hashable {
     case china
     case chinaDistrict(ChinaDistrict)
     case world(WorldCountry, area: WorldArea?)
-}
-
-private enum PlaceDestination: Hashable {
-    case browse(PlaceScope)
-    case coordinates
 }
 
 private struct PlaceBrowsePage: View {
@@ -111,11 +101,9 @@ private struct PlaceBrowsePage: View {
     var body: some View {
         List {
             if query.isEmpty {
-                if case .countries = scope { coordinatesSection }
                 browseContents
             } else {
                 searchContents
-                coordinatesSection
             }
         }
         .scrollContentBackground(.hidden)
@@ -137,15 +125,6 @@ private struct PlaceBrowsePage: View {
         .accessibilityIdentifier(listIdentifier)
     }
 
-    private var coordinatesSection: some View {
-        Section {
-            NavigationLink(value: PlaceDestination.coordinates) {
-                Label(L10n.text("手动输入经纬度", "Enter coordinates"), systemImage: "location.circle")
-            }
-            .accessibilityIdentifier("openManualCoordinatePicker")
-        }
-    }
-
     @ViewBuilder private var browseContents: some View {
         switch scope {
         case .countries:
@@ -161,13 +140,13 @@ private struct PlaceBrowsePage: View {
 
     @ViewBuilder private var countryList: some View {
         Section(L10n.text("国家或地区", "Country or region")) {
-            NavigationLink(L10n.text("中国", "China"), value: PlaceDestination.browse(.china))
+            NavigationLink(L10n.text("中国", "China"), value: PlaceScope.china)
                 .accessibilityIdentifier("placeCountry-CN")
             switch browse {
             case let .countries(countries):
                 ForEach(countries) { country in
                     NavigationLink(regionName(country.code, fallback: country.name),
-                                   value: PlaceDestination.browse(.world(country, area: nil)))
+                                   value: PlaceScope.world(country, area: nil))
                         .accessibilityIdentifier("placeCountry-\(country.code)")
                 }
             case .loading:
@@ -191,7 +170,7 @@ private struct PlaceBrowsePage: View {
                 if domestic.children(of: district).isEmpty {
                     districtRow(district)
                 } else {
-                    NavigationLink(district.displayName, value: PlaceDestination.browse(.chinaDistrict(district)))
+                    NavigationLink(district.displayName, value: PlaceScope.chinaDistrict(district))
                         .accessibilityIdentifier("chinaDistrict-\(district.id)")
                 }
             }
@@ -205,7 +184,7 @@ private struct PlaceBrowsePage: View {
             if !areas.isEmpty {
                 Section(area == nil ? L10n.text("省级行政区", "States and provinces") : L10n.text("下级行政区", "Administrative subdivisions")) {
                     ForEach(areas) { subdivision in
-                        NavigationLink(subdivision.name, value: PlaceDestination.browse(.world(country, area: subdivision)))
+                        NavigationLink(subdivision.name, value: PlaceScope.world(country, area: subdivision))
                             .accessibilityIdentifier("worldArea-\(subdivision.id)")
                     }
                 }
@@ -225,15 +204,13 @@ private struct PlaceBrowsePage: View {
                 }
             }
             if areas.isEmpty && cities.isEmpty {
-                Text(L10n.text("此地区暂无可选地点。可搜索附近地点或手动输入经纬度。", "There are no listed places in this area. Search for a nearby place or enter coordinates."))
+                Text(L10n.text("此地区暂无可选地点。可搜索附近地点。", "There are no listed places in this area. Search for a nearby place."))
                     .foregroundStyle(InkTheme.secondary)
-                coordinatesSection
             }
         case .loading:
             loadingRow
         case .unavailable:
             unavailableRow
-            coordinatesSection
         case .countries:
             EmptyView()
         }
@@ -275,7 +252,7 @@ private struct PlaceBrowsePage: View {
                         }
                     }
                 case .unavailable:
-                    Text(L10n.text("暂时无法在线查找。可重试或手动输入经纬度。", "Online lookup is unavailable. Try again or enter coordinates."))
+                    Text(L10n.text("暂时无法在线查找。可重试或换个地名搜索。", "Online lookup is unavailable. Try again or search for a different place."))
                         .foregroundStyle(InkTheme.secondary)
                 case nil: EmptyView()
                 }
@@ -407,71 +384,6 @@ private struct PlaceBrowsePage: View {
         catch { state = .unavailable }
         guard !Task.isCancelled, onlineRequest == request, query == request.query else { return }
         onlineState = state
-    }
-}
-
-private struct ManualCoordinatePicker: View {
-    let onSelect: (LocalPlace) -> Void
-
-    @State private var name = ""
-    @State private var latitude = ""
-    @State private var longitude = ""
-    @State private var zone: String?
-    @State private var choosingTimeZone = false
-
-    private var place: LocalPlace? {
-        guard let lat = coordinate(latitude), (-90...90).contains(lat),
-              let lon = coordinate(longitude), (-180...180).contains(lon),
-              let zone, TimeZone(identifier: zone) != nil else { return nil }
-        let enteredName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let label = enteredName.isEmpty ? "\(String(format: "%.4f", lat))°, \(String(format: "%.4f", lon))°" : enteredName
-        return LocalPlace(name: label, latitude: lat, longitude: lon, timeZone: zone)
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                TextField(L10n.text("地点名称（可留空）", "Place name (optional)"), text: $name)
-                TextField(L10n.text("纬度（−90 至 90）", "Latitude (−90 to 90)"), text: $latitude)
-                    .keyboardType(.numbersAndPunctuation).accessibilityIdentifier("manualLatitude")
-                TextField(L10n.text("经度（−180 至 180）", "Longitude (−180 to 180)"), text: $longitude)
-                    .keyboardType(.numbersAndPunctuation).accessibilityIdentifier("manualLongitude")
-            } footer: {
-                Text(L10n.text("南纬和西经填负数。", "Use negative values for south and west."))
-            }
-            Section {
-                Button {
-                    choosingTimeZone = true
-                } label: {
-                    LabeledContent(L10n.text("地点时区", "Local time zone"), value: zone ?? L10n.text("请选择", "Choose"))
-                }
-                .accessibilityIdentifier("manualCoordinateTimeZone")
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(InkTheme.paper)
-        .navigationTitle(L10n.text("手动输入经纬度", "Enter coordinates"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L10n.text("使用此地点", "Use this location")) {
-                    if let place { onSelect(place) }
-                }
-                .disabled(place == nil)
-                .accessibilityIdentifier("confirmManualCoordinates")
-            }
-        }
-        .sheet(isPresented: $choosingTimeZone) {
-            LocationTimeZonePicker(title: L10n.text("选择地点时区", "Choose a local time zone")) { zone = $0 }
-        }
-        .accessibilityIdentifier("manualCoordinatePicker")
-    }
-
-    private func coordinate(_ value: String) -> Double? {
-        let decimal = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: ".")
-            .replacingOccurrences(of: "−", with: "-")
-        return Double(decimal).flatMap { $0.isFinite ? $0 : nil }
     }
 }
 

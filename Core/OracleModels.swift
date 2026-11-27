@@ -44,8 +44,8 @@ enum OracleField: String, Codable, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .alias: L10n.text("代称", "Nickname")
-        case .gender: L10n.text("排盘性别", "Chart Gender")
+        case .alias: L10n.text("名字", "Name")
+        case .gender: L10n.text("性别", "Sex")
         case .birthDate: L10n.text("出生日期", "Date of Birth")
         case .birthTime: L10n.text("出生时间", "Time of Birth")
         case .birthPlace: L10n.text("出生地", "Birthplace")

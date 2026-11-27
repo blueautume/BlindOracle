@@ -37,11 +37,13 @@ final class TrueSolarCastingUITests: XCTestCase {
         XCTAssertTrue(place.exists)
         XCTAssertFalse(app.buttons["profileBirthDate"].exists)
 
-        // Exercise the real manual picker as the fallback, without a system
+        // Exercise the actual place picker as the fallback, without a system
         // location prompt, a real GPS lookup, or an injected place selection.
         reveal(place, app: app); place.tap()
         let country = app.buttons["placeCountry-CN"]
-        XCTAssertTrue(country.waitForExistence(timeout: 10)); country.tap()
+        XCTAssertTrue(country.waitForExistence(timeout: 10))
+        XCTAssertFalse(element("openManualCoordinatePicker", in: app).exists)
+        country.tap()
         let province = app.buttons["chinaDistrict-110000"]
         XCTAssertTrue(province.waitForExistence(timeout: 10)); province.tap()
         let city = app.buttons["chinaWholeCity-110000"]

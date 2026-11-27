@@ -77,9 +77,9 @@ final class ExperienceFixUITests: XCTestCase {
         reveal(requirement, in: form)
         XCTAssertEqual(requirement.label, "必填")
         let explanation = app.staticTexts["profileGenderExplanation"].firstMatch
-        XCTAssertTrue(explanation.label.contains("紫微斗数需要"))
+        XCTAssertFalse(explanation.exists)
         XCTAssertFalse(form.staticTexts["可留空"].exists)
-        capture("ziwei-chart-gender-required-and-explained", in: app)
+        capture("ziwei-chart-gender-required", in: app)
 
         dismissReadingDetailsSheet(in: app)
         XCTAssertTrue(form.waitForNonExistence(timeout: 5))
@@ -87,7 +87,7 @@ final class ExperienceFixUITests: XCTestCase {
         XCTAssertTrue(form.waitForExistence(timeout: 15))
         reveal(requirement, in: form)
         XCTAssertEqual(requirement.label, "可选")
-        XCTAssertTrue(explanation.label.contains("八字可留空"))
+        XCTAssertFalse(explanation.exists)
         for _ in 0..<20 where !form.staticTexts["intakeQuestion"].isHittable { form.swipeDown() }
         let question = form.staticTexts["intakeQuestion"].label
         XCTAssertTrue(question.contains("八字"))

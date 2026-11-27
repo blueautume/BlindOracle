@@ -47,7 +47,7 @@ final class BlindOracleUITests: XCTestCase {
     }
 
     @MainActor func testZiweiMarksChartSexRequiredWhileBaziAllowsItToBeUnknown() {
-        for (method, requirement, explanation) in [("紫微", "必填", "紫微斗数需要这一项"), ("八字", "可选", "八字可留空")] {
+        for (method, requirement) in [("紫微", "必填"), ("八字", "可选")] {
             let app = XCUIApplication()
             app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "-oracle.appLanguage", "zh-Hans"]
             app.launch()
@@ -61,8 +61,10 @@ final class BlindOracleUITests: XCTestCase {
             for _ in 0..<20 where !marker.isHittable { scroll.swipeUp() }
             XCTAssertTrue(marker.exists)
             XCTAssertEqual(marker.label, requirement)
-            XCTAssertTrue(app.staticTexts["profileGenderExplanation"].firstMatch.label.contains(explanation))
-            XCTAssertEqual(app.buttons["profileGender"].firstMatch.value as? String, "未填写")
+            XCTAssertFalse(app.staticTexts["profileGenderExplanation"].exists)
+            let gender = app.buttons["profileGender"].firstMatch
+            XCTAssertEqual(gender.label, "性别")
+            XCTAssertEqual(gender.value as? String, "未填写")
             let cancel = app.buttons["cancelPendingIntake"]
             XCTAssertTrue(cancel.exists)
             cancel.tap()

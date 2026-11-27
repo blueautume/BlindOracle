@@ -33,6 +33,7 @@ struct GroupIntakeView: View {
     @State private var validationAttempt = 0
     @State private var submitted = false
     @State private var savedDraft: DraftSnapshot?
+    @FocusState private var focusedName: UUID?
 
     init(plan: OraclePlan, profiles: [OracleProfile], numbers: [Int] = [], castingProfile: OracleProfile?,
          onDraftChange: (([OracleProfile], [Int], OracleProfile, [UUID: Set<OracleField>], Bool, Set<UUID>) -> Void)? = nil,
@@ -138,6 +139,7 @@ struct GroupIntakeView: View {
                             }
                         }.padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
                     }.scrollDismissesKeyboard(.interactively).accessibilityIdentifier("intakeFormScroll")
+                    .modifier(ProfileNameKeyboardDismissal(focusedName: $focusedName))
                     .onChange(of: validationAttempt) { _, _ in
                         if error != nil || store.intakeError != nil {
                             withAnimation { scroll.scrollTo("intakeValidationError", anchor: .top) }
@@ -438,7 +440,7 @@ struct GroupIntakeView: View {
                             .accessibilityLabel(L10n.text("移除\(title(drafts[id]?.profile))", "Remove \(title(drafts[id]?.profile))"))
                             .accessibilityIdentifier("removeParticipant-\(id.uuidString)")
                     }
-                    ProfileFieldsView(draft: binding(for: id), genderRequired: plan.methods.contains(.ziwei),
+                    ProfileFieldsView(draft: binding(for: id), focusedName: $focusedName, genderRequired: plan.methods.contains(.ziwei),
                                       showsBirthTimeZone: plan.profileCorrection?.fields.contains(.birthTimeZone) == true
                                       && (plan.profileCorrection?.candidateIDs?.contains(id) ?? true))
                 }.accessibilityElement(children: .contain).accessibilityIdentifier("participantForm-\(id.uuidString)")

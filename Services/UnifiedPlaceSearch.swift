@@ -145,11 +145,11 @@ enum OnlinePlaceSearch {
         var errorDescription: String? {
             switch self {
             case .unavailable:
-                L10n.text("暂时无法通过 Apple 地图搜索，可重试或手动输入坐标。",
-                          "Apple Maps search is unavailable. Try again or enter coordinates manually.")
+                L10n.text("暂时无法通过 Apple 地图搜索。请重试或从地区列表选择。",
+                          "Apple Maps search is unavailable. Try again or choose a place from the list.")
             case .missingTimeZone:
-                L10n.text("没有找到带有效坐标和时区的地点，可换个名称或手动输入。",
-                          "No place with verified coordinates and a time zone was found. Try another name or enter coordinates manually.")
+                L10n.text("没有找到带有效坐标和时区的地点。请换个名称或搜索附近城市。",
+                          "No place with verified coordinates and a time zone was found. Try another name or search for a nearby city.")
             }
         }
     }

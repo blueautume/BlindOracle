@@ -323,6 +323,7 @@ struct ProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ProfileFormDraft
     @State private var error: String?
+    @FocusState private var focusedName: UUID?
 
     init(profile: OracleProfile, creating: Bool, onSave: @escaping (OracleProfile) -> Bool) {
         self.creating = creating; self.onSave = onSave
@@ -354,13 +355,14 @@ struct ProfileEditor: View {
                                 .buttonStyle(.plain).accessibilityIdentifier("setSelfProfile")
                             }
                         }
-                        ProfileFieldsView(draft: $draft)
+                        ProfileFieldsView(draft: $draft, focusedName: $focusedName)
                         if let error { Text(error).font(.system(size: 12)).foregroundStyle(InkTheme.cinnabar) }
                         Button(action: confirm) {
                             HStack { Text(L10n.text("保存基础资料", "Save profile")); Image(systemName: "arrow.right") }
                         }.buttonStyle(InkPrimaryButton()).accessibilityIdentifier("confirmIntake")
                     }.frame(maxWidth: 620).padding(24).frame(maxWidth: .infinity)
                 }.scrollDismissesKeyboard(.interactively).accessibilityIdentifier("profileEditorScroll")
+                    .modifier(ProfileNameKeyboardDismissal(focusedName: $focusedName))
             }
             .navigationTitle(L10n.text("基础资料", "Profile")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.text("稍后填写", "Finish later")) { dismiss() }.font(.system(size: 13)).foregroundStyle(InkTheme.secondary) } }
@@ -374,6 +376,35 @@ struct ProfileEditor: View {
             if onSave(profile) { dismiss() }
             else { error = store.notice ?? L10n.text("档案暂未保存，请再试一次。", "Couldn’t save this profile. Please try again.") }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private enum ProfileFormSpace: Hashable {
+    case form
+}
+
+private struct ProfileNameFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+struct ProfileNameKeyboardDismissal: ViewModifier {
+    let focusedName: FocusState<UUID?>.Binding
+    @State private var nameFrames: [UUID: CGRect] = [:]
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(.named(ProfileFormSpace.form))
+            .onPreferenceChange(ProfileNameFrames.self) { nameFrames = $0 }
+            .contentShape(Rectangle())
+            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named(ProfileFormSpace.form)).onEnded { tap in
+                if focusedName.wrappedValue != nil, !nameFrames.values.contains(where: { $0.contains(tap.location) }) {
+                    focusedName.wrappedValue = nil
+                }
+            })
     }
 }
 
@@ -391,6 +422,7 @@ private enum BirthDateCalendar: String {
 
 struct ProfileFieldsView: View {
     @Binding var draft: ProfileFormDraft
+    let focusedName: FocusState<UUID?>.Binding
     var genderRequired = false
     var showsBirthTimeZone = false
     @EnvironmentObject private var store: OracleStore
@@ -400,9 +432,7 @@ struct ProfileFieldsView: View {
     @State private var birthDateCalendar: BirthDateCalendar = .gregorian
     @State private var birthResolution = LocationResolution()
     @State private var currentResolution = LocationResolution()
-    @State private var calculatedBaziInput: BaziPreviewInput?
-    @State private var baziPreviewText: String?
-    @State private var baziPreviewHasPillars = false
+    @State private var baziPreview: (input: BaziPreviewInput, pillars: String?, guidance: String)?
     @State private var copiedBaziInput: BaziPreviewInput?
 
     /// Only birth inputs belong to a birth chart. The alias, sex and current-location
@@ -421,6 +451,10 @@ struct ProfileFieldsView: View {
         let unknownFields: Set<OracleField>
         let declaredUnknownFields: Set<OracleField>
         let languageCode: String
+
+        var hasBirthDate: Bool {
+            birthDate != nil && !unknownFields.contains(.birthDate) && !declaredUnknownFields.contains(.birthDate)
+        }
 
         init(profile: OracleProfile) {
             profileID = profile.id
@@ -469,39 +503,37 @@ struct ProfileFieldsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            PaperCard {
-                textRow(L10n.text("代称", "Nickname"), text: alias, contentType: .nickname, id: "profileAlias",
-                        placeholder: draft.profile.anonymousCode)
-            }.id(Self.correctionAnchor(profileID: draft.id, field: .alias))
-            PaperCard(bottomPadding: 8) {
-                VStack(alignment: .leading, spacing: 0) {
-                    SectionEyebrow(text: L10n.text("出生与所在地", "Birth and location")).padding(.bottom, 8)
-                    genderRow.id(Self.correctionAnchor(profileID: draft.id, field: .gender))
+        // The 44-point name and BaZi rows already supply most of the visible vertical inset.
+        let verticalInset: CGFloat = 3.5
+        PaperCard(topPadding: verticalInset, bottomPadding: verticalInset) {
+            VStack(alignment: .leading, spacing: 0) {
+                nameRow
+                    .id(Self.correctionAnchor(profileID: draft.id, field: .alias))
+                Divider()
+                genderRow.id(Self.correctionAnchor(profileID: draft.id, field: .gender))
+                Divider()
+                birthDateRow.id(Self.correctionAnchor(profileID: draft.id, field: .birthDate))
+                Divider()
+                pickerRow(L10n.text("出生时刻", "Birth time"), value: draft.profile.birthTimeKnown ? clockText(isDate: false) : nil,
+                          placeholder: L10n.text("选钟表时间", "Choose a time"), id: "profileBirthTime", clearID: "clearProfileBirthTime",
+                          action: { picker = .time }, clear: { draft.setBirthTime(nil) })
+                    .id(Self.correctionAnchor(profileID: draft.id, field: .birthTime))
+                Divider()
+                locationRow(L10n.text("出生地", "Birthplace"), value: displayPlace(code: draft.profile.birthDistrictCode, name: draft.profile.birthPlace) ?? (draft.profile.birthLatitude != nil || draft.profile.birthLongitude != nil ? L10n.text("已记录地点", "Location saved") : nil),
+                            id: "profileBirthPlace", gpsID: "useCurrentLocationForBirthPlace", clearID: "clearProfileBirthPlace",
+                            purpose: .birth, selection: .birthDistrict)
+                    .id(Self.correctionAnchor(profileID: draft.id, field: .birthPlace))
+                if showsBirthTimeZone {
                     Divider()
-                    birthDateRow.id(Self.correctionAnchor(profileID: draft.id, field: .birthDate))
-                    Divider()
-                    pickerRow(L10n.text("出生时刻", "Birth time"), value: draft.profile.birthTimeKnown ? clockText(isDate: false) : nil,
-                              placeholder: L10n.text("选钟表时间", "Choose a time"), id: "profileBirthTime", clearID: "clearProfileBirthTime",
-                              action: { picker = .time }, clear: { draft.setBirthTime(nil) })
-                        .id(Self.correctionAnchor(profileID: draft.id, field: .birthTime))
-                    Divider()
-                    locationRow(L10n.text("出生地", "Birthplace"), value: displayPlace(code: draft.profile.birthDistrictCode, name: draft.profile.birthPlace) ?? (draft.profile.birthLatitude != nil || draft.profile.birthLongitude != nil ? L10n.text("已记录地点", "Location saved") : nil),
-                                id: "profileBirthPlace", gpsID: "useCurrentLocationForBirthPlace", clearID: "clearProfileBirthPlace",
-                                purpose: .birth, selection: .birthDistrict)
-                        .id(Self.correctionAnchor(profileID: draft.id, field: .birthPlace))
-                    if showsBirthTimeZone {
-                        Divider()
-                        birthTimeZoneRow.id(Self.correctionAnchor(profileID: draft.id, field: .birthTimeZone))
-                    }
-                    Divider()
-                    locationRow(L10n.text("当前所在地", "Current location"), value: displayPlace(code: draft.profile.currentDistrictCode, name: draft.profile.currentPlace) ?? (draft.profile.currentLatitude != nil || draft.profile.currentLongitude != nil ? L10n.text("已定位", "Located") : nil),
-                                id: "profileCurrentPlace", gpsID: "useCurrentLocation", clearID: "clearProfileCurrentPlace",
-                                purpose: .current, selection: .currentDistrict)
-                        .id(Self.correctionAnchor(profileID: draft.id, field: .currentLocation))
-                    Divider()
-                    baziPreviewRow
+                    birthTimeZoneRow.id(Self.correctionAnchor(profileID: draft.id, field: .birthTimeZone))
                 }
+                Divider()
+                locationRow(L10n.text("当前所在地", "Current location"), value: displayPlace(code: draft.profile.currentDistrictCode, name: draft.profile.currentPlace) ?? (draft.profile.currentLatitude != nil || draft.profile.currentLongitude != nil ? L10n.text("已定位", "Located") : nil),
+                            id: "profileCurrentPlace", gpsID: "useCurrentLocation", clearID: "clearProfileCurrentPlace",
+                            purpose: .current, selection: .currentDistrict)
+                    .id(Self.correctionAnchor(profileID: draft.id, field: .currentLocation))
+                Divider()
+                baziPreviewRow
             }
         }
         .font(.system(size: 14, design: .serif))
@@ -510,8 +542,8 @@ struct ProfileFieldsView: View {
             switch picker {
             case .birthDistrict:
                 PlacePicker(title: L10n.text("选择出生地", "Choose a birthplace"),
-                                    onSelect: { selectDistrict($0, purpose: .birth) },
-                                    onSelectPlace: { selectPlace($0, purpose: .birth) })
+                            onSelect: { selectDistrict($0, purpose: .birth) },
+                            onSelectPlace: { selectPlace($0, purpose: .birth) })
             case .birthTimeZone:
                 LocationTimeZonePicker(title: L10n.text("选择出生地时区", "Choose a birth time zone")) {
                     draft.changeBirthZone(to: $0)
@@ -535,11 +567,13 @@ struct ProfileFieldsView: View {
         .task(id: baziPreviewInput) {
             let profile = draft.draftProfile
             let input = BaziPreviewInput(profile: profile)
+            guard input.hasBirthDate else {
+                baziPreview = nil
+                return
+            }
             let calculation = await TrueSolarBaziEngine.shared.calculate(profile: profile)
             guard !Task.isCancelled, baziPreviewInput == input else { return }
-            baziPreviewText = calculation.rawPillars ?? calculation.previewPlaceholder
-            baziPreviewHasPillars = calculation.rawPillars != nil
-            calculatedBaziInput = input
+            baziPreview = (input, calculation.rawPillars, calculation.previewPlaceholder)
         }
         .task(id: copiedBaziInput) {
             guard let copied = copiedBaziInput else { return }
@@ -554,18 +588,20 @@ struct ProfileFieldsView: View {
     }
 
     private var baziPreviewRow: some View {
-        let isCurrent = calculatedBaziInput == baziPreviewInput
-        let text = isCurrent ? baziPreviewText : nil
-        let value = text ?? L10n.text("根据出生资料自动生成", "Generated from birth details")
-        let canCopy = isCurrent && baziPreviewHasPillars && text != nil
-        let copied = copiedBaziInput == baziPreviewInput
+        let input = baziPreviewInput
+        let preview = baziPreview?.input == input ? baziPreview : nil
+        let pillars = preview?.pillars
+        let value = pillars ?? preview?.guidance ?? (input.hasBirthDate
+            ? L10n.text("正在计算八字", "Calculating BaZi")
+            : L10n.text("请填写出生日期", "Enter a birth date"))
+        let copied = copiedBaziInput == input
         return HStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(L10n.text("八字", "BaZi"))
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 0)
                 Text(value)
-                    .foregroundStyle(canCopy ? InkTheme.ink : InkTheme.secondary)
+                    .foregroundStyle(pillars == nil ? InkTheme.secondary : InkTheme.ink)
                     .multilineTextAlignment(.trailing)
                     .lineLimit(3)
                     .minimumScaleFactor(0.85)
@@ -577,80 +613,83 @@ struct ProfileFieldsView: View {
             .accessibilityValue(value)
             .accessibilityHint(L10n.text("按出生地真太阳时自动计算，随出生资料更新。", "Calculated using true solar time at the birthplace and updated with the birth details."))
             .accessibilityIdentifier("profileBaziPreview")
-            Button {
-                guard calculatedBaziInput == baziPreviewInput,
-                      baziPreviewHasPillars, let rawPillars = baziPreviewText else { return }
-                UIPasteboard.general.string = rawPillars
-                copiedBaziInput = baziPreviewInput
-            } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 14))
-                    .foregroundStyle(InkTheme.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if let pillars {
+                Button {
+                    guard baziPreviewInput == input else { return }
+                    UIPasteboard.general.string = pillars
+                    copiedBaziInput = input
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 14))
+                        .foregroundStyle(InkTheme.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copied ? L10n.text("已复制八字", "BaZi copied") : L10n.text("复制八字", "Copy BaZi"))
+                .accessibilityIdentifier("copyProfileBazi")
             }
-            .buttonStyle(.plain)
-            .disabled(!canCopy)
-            .opacity(canCopy ? 1 : 0.35)
-            .accessibilityLabel(copied ? L10n.text("已复制八字", "BaZi copied") : L10n.text("复制八字", "Copy BaZi"))
-            .accessibilityIdentifier("copyProfileBazi")
         }
         .frame(minHeight: 44)
     }
 
-    private func textRow(_ title: String, text: Binding<String>, contentType: UITextContentType, id: String,
-                         placeholder: String = L10n.text("可留空", "Optional")) -> some View {
-        HStack(spacing: 10) {
+    private var nameRow: some View {
+        let title = OracleField.alias.title
+        return HStack(spacing: 10) {
             Text(title).accessibilityHidden(true)
-            TextField(placeholder, text: text)
+            TextField(draft.profile.anonymousCode, text: alias)
                 .multilineTextAlignment(.trailing)
-                .textContentType(contentType)
+                .textContentType(.nickname)
                 .autocorrectionDisabled()
+                .focused(focusedName, equals: draft.id)
+                .submitLabel(.done)
+                .onSubmit { focusedName.wrappedValue = nil }
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: ProfileNameFrames.self,
+                                               value: [draft.id: geometry.frame(in: .named(ProfileFormSpace.form))])
+                    }.allowsHitTesting(false)
+                }
                 .accessibilityLabel(title)
-                .accessibilityIdentifier(id)
-            if !text.wrappedValue.isEmpty {
-                clearButton(title, id: "clear-" + id) { text.wrappedValue = "" }
+                .accessibilityIdentifier("profileAlias")
+            if !alias.wrappedValue.isEmpty {
+                clearButton(title, id: "clear-profileAlias") { alias.wrappedValue = "" }
             }
         }.frame(minHeight: 44)
     }
 
     private var genderRow: some View {
-        let gender = switch draft.profile.sex {
+        let title = OracleField.gender.title
+        let gender: String? = switch draft.profile.sex {
         case "男": L10n.text("男", "Male")
         case "女": L10n.text("女", "Female")
-        default: L10n.text("未填写", "Not entered")
+        default: nil
         }
         let placeholder = genderRequired ? L10n.text("请选择", "Choose") : L10n.text("可留空", "Optional")
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 10) {
-                Text(L10n.text("排盘性别", "Sex for chart calculation"))
-                Text(genderRequired ? L10n.text("必填", "Required") : L10n.text("可选", "Optional"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(genderRequired ? InkTheme.cinnabar : InkTheme.secondary)
-                    .accessibilityIdentifier("profileGenderRequirement")
-                Spacer()
-                Menu {
-                    Button(L10n.text("男", "Male")) { draft.setGender("男") }
-                    Button(L10n.text("女", "Female")) { draft.setGender("女") }
-                } label: {
-                    Label(draft.profile.sex == "未提供" ? placeholder : gender, systemImage: "chevron.up.chevron.down")
-                        .labelStyle(.titleOnly)
-                        .foregroundStyle(InkTheme.secondary)
-                }
-                .accessibilityLabel(L10n.text("排盘性别", "Sex for chart calculation"))
-                .accessibilityValue(gender)
-                .accessibilityHint(genderRequired ? L10n.text("紫微斗数排盘需要选择。", "Required for a Zi Wei chart.") : L10n.text("可以留空，八字不会输出大运。", "Optional. BaZi luck cycles will be unavailable."))
-                .accessibilityIdentifier("profileGender")
-                if draft.profile.sex != "未提供" {
-                    clearButton(L10n.text("排盘性别", "Sex for chart calculation"), id: "clearProfileGender") { draft.setGender("未提供") }
-                }
+        return HStack(spacing: 10) {
+            Text(title).accessibilityHidden(true)
+            Text(genderRequired ? L10n.text("必填", "Required") : L10n.text("可选", "Optional"))
+                .font(.system(size: 10))
+                .foregroundStyle(genderRequired ? InkTheme.cinnabar : InkTheme.secondary)
+                .accessibilityIdentifier("profileGenderRequirement")
+            Menu {
+                Button(L10n.text("男", "Male")) { draft.setGender("男") }
+                Button(L10n.text("女", "Female")) { draft.setGender("女") }
+            } label: {
+                pickerValue(gender, placeholder: placeholder)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
-            Text(genderRequired
-                 ? L10n.text("传统排盘使用的男／女参数。紫微斗数需要这一项才能排盘。", "The male/female parameter used by traditional chart calculations. Zi Wei requires a selection.")
-                 : L10n.text("传统排盘使用的男／女参数。八字可留空，但不会输出大运。", "The male/female parameter used by traditional chart calculations. BaZi can leave it unknown, without luck cycles."))
-                .font(.system(size: 11)).foregroundStyle(InkTheme.secondary).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("profileGenderExplanation")
-        }.frame(minHeight: 44).padding(.vertical, 7)
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(gender ?? L10n.text("未填写", "Not entered"))
+            .accessibilityHint(genderRequired ? L10n.text("紫微斗数排盘需要选择。", "Required for a Zi Wei chart.") : L10n.text("可以留空，八字不会输出大运。", "Optional. BaZi luck cycles will be unavailable."))
+            .accessibilityIdentifier("profileGender")
+            if gender != nil {
+                clearButton(title, id: "clearProfileGender") { draft.setGender("未提供") }
+            }
+        }
+        .frame(minHeight: 44)
     }
 
     private var birthDateRow: some View {

@@ -8,8 +8,8 @@ final class ProfileEditingUITests: XCTestCase {
         let copy = app.buttons["copyProfileBazi"]
         reveal(preview, in: app)
         XCTAssertTrue(preview.exists)
-        XCTAssertTrue(copy.exists)
-        XCTAssertFalse(copy.isEnabled)
+        XCTAssertEqual(preview.value as? String, "请填写出生日期")
+        XCTAssertFalse(copy.exists)
         XCTAssertFalse(app.textFields["profileBaziPreview"].exists)
         XCTAssertFalse(app.buttons["profileBaziPreview"].exists)
         XCTAssertFalse(isFourPillars(preview.value as? String ?? ""))
@@ -24,12 +24,13 @@ final class ProfileEditingUITests: XCTestCase {
         }
         reveal(preview, in: app)
         XCTAssertFalse(isFourPillars(preview.value as? String ?? ""))
-        XCTAssertFalse(copy.isEnabled)
+        XCTAssertFalse(copy.exists)
         let birthplace = app.buttons["profileBirthPlace"]
         reveal(birthplace, in: app); birthplace.tap()
         tapDistrictPath(["chinaDistrict-110000", "chinaDistrict-110101"], in: app)
         reveal(preview, in: app)
         let beijingPillars = try waitForFourPillars(of: preview)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
         XCTAssertTrue(copy.isEnabled)
         let current = app.buttons["profileCurrentPlace"]
         XCTAssertGreaterThan(preview.frame.minY, current.frame.minY)
@@ -41,7 +42,6 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertEqual(copy.frame.width, 44, accuracy: 1)
         XCTAssertEqual(copy.frame.height, 44, accuracy: 1)
         copy.tap()
-        waitForCopiedBaziFeedback(of: copy)
         pasteCopiedBazi(beijingPillars, in: app)
 
         // At the same noon clock time, Urumqi's true solar hour differs from
@@ -55,7 +55,6 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertNotEqual(urumqiPillars, beijingPillars)
         XCTAssertTrue(copy.isEnabled)
         reveal(copy, in: app); copy.tap()
-        waitForCopiedBaziFeedback(of: copy)
         pasteCopiedBazi(urumqiPillars, in: app)
 
         let currentGPS = app.buttons["useCurrentLocation"]
@@ -68,9 +67,9 @@ final class ProfileEditingUITests: XCTestCase {
         let clearDate = app.buttons["clearProfileBirthDate"]
         reveal(clearDate, in: app); clearDate.tap()
         reveal(preview, in: app)
-        XCTAssertNotEqual(preview.value as? String, urumqiPillars)
+        waitForValue("请填写出生日期", of: preview)
         XCTAssertFalse(isFourPillars(preview.value as? String ?? ""))
-        XCTAssertFalse(copy.isEnabled)
+        XCTAssertFalse(copy.exists)
         XCTAssertFalse(app.textFields["profileBaziPreview"].exists)
         XCTAssertFalse(app.buttons["profileBaziPreview"].exists)
     }
@@ -79,6 +78,7 @@ final class ProfileEditingUITests: XCTestCase {
         let app = launchFreshApp()
         openNewProfile(in: app)
         let alias = app.textFields["profileAlias"]
+        XCTAssertEqual(alias.label, "名字")
         let code = try XCTUnwrap(alias.placeholderValue)
         XCTAssertNotNil(code.range(of: #"^[0-9]{4}$"#, options: .regularExpression))
         XCTAssertFalse(app.textFields["profileSurname"].exists)
@@ -86,6 +86,75 @@ final class ProfileEditingUITests: XCTestCase {
         XCTAssertFalse(app.textFields["profileName"].exists)
         XCTAssertEqual(app.buttons["profileBirthDate"].value as? String, "未填写")
         XCTAssertEqual(app.buttons["profileBirthTime"].value as? String, "未填写")
+        let gender = app.buttons["profileGender"]
+        let birthTime = app.buttons["profileBirthTime"]
+        reveal(gender, in: app)
+        let initialFrame = gender.frame
+        XCTAssertEqual(gender.label, "性别")
+        XCTAssertEqual(initialFrame.height, birthTime.frame.height, accuracy: 1)
+        XCTAssertEqual(initialFrame.maxX, birthTime.frame.maxX, accuracy: 1)
+        XCTAssertFalse(element("profileGenderExplanation", in: app).exists)
+        let clearGender = app.buttons["clearProfileGender"]
+        XCTAssertFalse(clearGender.exists)
+
+        func selectGender(_ label: String) {
+            let inlineClearFrame = clearGender.exists ? clearGender.frame : nil
+            gender.tap()
+            XCTAssertTrue(app.buttons["男"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["女"].exists)
+            let clearActions = app.buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", "clearProfileGender", "清空性别"))
+            // An inline clear control still exposed during the popup
+            // keeps the same frame it had before the popup opened.
+            for action in clearActions.allElementsBoundByIndex {
+                XCTAssertEqual(action.frame, inlineClearFrame)
+            }
+            app.buttons[label].tap()
+            waitForValue(label, of: gender)
+            XCTAssertTrue(clearGender.waitForExistence(timeout: 5))
+            XCTAssertTrue(clearGender.isHittable)
+            XCTAssertEqual(clearGender.frame.width, 44, accuracy: 1)
+            XCTAssertEqual(clearGender.frame.height, 44, accuracy: 1)
+            XCTAssertEqual(clearGender.frame.maxX, initialFrame.maxX, accuracy: 1)
+            XCTAssertEqual(gender.frame.height, initialFrame.height, accuracy: 1)
+            XCTAssertEqual(gender.frame.midY, clearGender.frame.midY, accuracy: 1)
+        }
+
+        func clearSelectedGender() {
+            clearGender.tap()
+            waitForValue("未填写", of: gender)
+            XCTAssertFalse(clearGender.exists)
+            XCTAssertEqual(gender.frame.height, initialFrame.height, accuracy: 1)
+            XCTAssertEqual(gender.frame.maxX, initialFrame.maxX, accuracy: 1)
+        }
+
+        selectGender("男")
+        selectGender("女")
+        capture("profile-gender-selected-with-inline-clear", in: app)
+        clearSelectedGender()
+        selectGender("男")
+        clearSelectedGender()
+
+        let keyboard = app.keyboards.firstMatch
+        alias.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        alias.typeText("临时备注")
+        let heading = app.staticTexts["写下已知，留白未知。"]
+        XCTAssertTrue(heading.isHittable)
+        heading.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(alias.value as? String, "临时备注")
+
+        alias.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(birthTime.isHittable)
+        birthTime.tap()
+        let confirmClock = app.buttons["confirmBirthClock"]
+        XCTAssertTrue(confirmClock.waitForExistence(timeout: 5))
+        app.buttons["取消"].tap()
+        XCTAssertTrue(confirmClock.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        app.buttons["clear-profileAlias"].tap()
         capture("anonymous-profile-optional-fields", in: app)
         saveProfile(in: app)
 
@@ -246,16 +315,25 @@ final class ProfileEditingUITests: XCTestCase {
         let current = app.buttons["profileCurrentPlace"]
         reveal(birth, in: app); birth.tap()
         let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("Tokyo")
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        let manual = element("openManualCoordinatePicker", in: app)
+        XCTAssertFalse(manual.exists)
+        search.tap(); search.typeText("Tokyo")
         let tokyo = app.buttons["worldCity-1850147"]
-        XCTAssertTrue(tokyo.waitForExistence(timeout: 10)); tokyo.tap()
+        XCTAssertTrue(tokyo.waitForExistence(timeout: 10))
+        XCTAssertFalse(manual.exists)
+        tokyo.tap()
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "Tokyo"), object: birth)
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
         XCTAssertEqual(current.value as? String, "未填写")
         reveal(current, in: app); current.tap()
-        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("朝阳区")
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertFalse(manual.exists)
+        search.tap(); search.typeText("朝阳区")
         let chaoyang = app.buttons["chinaDistrict-110105"]
-        XCTAssertTrue(chaoyang.waitForExistence(timeout: 10)); chaoyang.tap()
+        XCTAssertTrue(chaoyang.waitForExistence(timeout: 10))
+        XCTAssertFalse(manual.exists)
+        chaoyang.tap()
         waitForValue("北京市朝阳区", of: current)
         XCTAssertTrue((birth.value as? String)?.hasPrefix("Tokyo") == true)
         saveProfile(in: app)
@@ -294,11 +372,6 @@ final class ProfileEditingUITests: XCTestCase {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value MATCHES %@", fourPillarsPattern), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         return try XCTUnwrap(element.value as? String)
-    }
-
-    @MainActor private func waitForCopiedBaziFeedback(of button: XCUIElement) {
-        let copied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "已复制八字"), object: button)
-        XCTAssertEqual(XCTWaiter.wait(for: [copied], timeout: 5), .completed)
     }
 
     @MainActor private func pasteCopiedBazi(_ expected: String, in app: XCUIApplication) {
@@ -349,7 +422,7 @@ final class ProfileEditingUITests: XCTestCase {
 
     @MainActor private func launchFreshApp(locationFixture: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset"]
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "-oracle.appLanguage", "zh-Hans"]
         if locationFixture { app.launchArguments.append("--ui-testing-location-fixture") }
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["数据"].waitForExistence(timeout: 15))
