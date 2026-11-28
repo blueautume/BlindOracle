@@ -49,6 +49,21 @@ import UIKit
         }
     }
 
+    private func useLocalPricingCatalog(capability: Bool? = true, managed: [String]? = ["CHN", "USA"],
+                                        quotes: [[String: Any]] = [["storefront": "CHN", "currency": "CNY", "price_milliunits": 30000]],
+                                        credits: Int = 6_000_000) throws {
+        var item: [String: Any] = ["product_id": productID, "name": "Local top-up", "credits": credits,
+                                  "currency": "CNY", "price_milliunits": 30000, "prices": quotes]
+        item["storekit_local_pricing"] = capability
+        item["configured_storefronts"] = managed
+        let data = try JSONSerialization.data(withJSONObject: ["products": [item]])
+        let reply = String(decoding: data, as: UTF8.self)
+        RecoveryURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "products")
+            return reply
+        }
+    }
+
     private func event(id: String = "recovery-transaction", owner: UUID? = nil, environment: String? = nil) -> AccountPurchaseEvent {
         let metrics = metrics
         return .verified(.init(transactionID: id, appAccountToken: owner ?? buyer,
@@ -515,6 +530,102 @@ import UIKit
             await purchases.purchase(provider.offers[0])
         }
         XCTAssertEqual(provider.purchaseCount, 0)
+    }
+
+    func testLocalPricingUsesStoreKitPriceAndDisplayForEachMarket() async throws {
+        try useLocalPricingCatalog()
+        let markets = [("GBR", "GBP", "3.99", "£3.99"), ("FRA", "EUR", "3.99", "3,99 €"),
+                       ("JPN", "JPY", "600", "¥600"), ("KWT", "KWD", "1.225", "KWD 1.225"),
+                       ("ECU", "USD", "3.99", "US$3.99")]
+        for (region, currency, price, display) in markets {
+            provider.storefront = region
+            let price = try XCTUnwrap(Decimal(string: price))
+            provider.offers = [.init(id: productID, displayPrice: display, price: price,
+                                     currency: currency, isConsumable: true)]
+            let purchases = store()
+            await purchases.loadProducts()
+            let product = try XCTUnwrap(purchases.products.first, region)
+            XCTAssertEqual(product.displayPrice, display)
+            XCTAssertEqual(product.allowanceTokens, 6_000_000)
+            await purchases.purchase(product)
+        }
+        XCTAssertEqual(provider.purchaseCount, markets.count)
+    }
+
+    func testLocalPricingNeedsCompleteServerSupportAndAValidAppleOffer() async throws {
+        provider.storefront = "CAN"
+        provider.offers = [offer(currency: "CAD", price: 5)]
+        for (flag, managed) in [(nil as Bool?, ["CHN","USA"] as [String]?), (false, ["CHN","USA"]),
+                                (true, nil), (true, ["USA"]), (true, ["CHN","USA","bad"]),
+                                (true, ["CHN","USA","CAN"])] {
+            try useLocalPricingCatalog(capability: flag, managed: managed)
+            let purchases = store()
+            await purchases.loadProducts()
+            XCTAssertTrue(purchases.products.isEmpty)
+        }
+
+        try useLocalPricingCatalog(quotes: [])
+        let inactive = store()
+        await inactive.loadProducts()
+        XCTAssertTrue(inactive.products.isEmpty)
+
+        try useLocalPricingCatalog()
+        for (region, currency, price) in [("XXX","CAD","5"), ("ZZZ","CAD","5"), ("CA","CAD","5"),
+                                          ("CAN","XXX","5"), ("CAN","XTS","5"), ("CAN","cad","5"),
+                                          ("CAN","CAD","0"), ("CAN","CAD","0.0001"), ("CAN","CAD","1000000001")] {
+            provider.storefront = region
+            provider.offers = [offer(currency: currency, price: try XCTUnwrap(Decimal(string: price)))]
+            let purchases = store()
+            await purchases.loadProducts()
+            XCTAssertTrue(purchases.products.isEmpty, "\(region) / \(currency) / \(price)")
+        }
+        provider.storefront = "CAN"
+        provider.offers = [offer(currency: "CAD", price: 5, consumable: false)]
+        let purchases = store()
+        await purchases.loadProducts()
+        XCTAssertTrue(purchases.products.isEmpty)
+        XCTAssertEqual(provider.purchaseCount, 0)
+    }
+
+    func testLocalPricingKeepsManagedMarketsOnTheirConfiguredQuote() async throws {
+        let quote: [String: Any] = ["storefront": "GBR", "currency": "GBP", "price_milliunits": 3990]
+        try useLocalPricingCatalog(managed: ["CHN","USA","GBR"], quotes: [quote])
+        for (region, currency, price, shown) in [("GBR","GBP",399,true), ("GBR","GBP",499,false),
+                                                ("GBR","USD",399,false), ("USA","USD",399,false), ("CHN","CNY",399,false)] {
+            provider.storefront = region
+            provider.offers = [offer(currency: currency, price: Decimal(price)/100)]
+            let purchases = store()
+            await purchases.loadProducts()
+            XCTAssertEqual(!purchases.products.isEmpty, shown, region)
+        }
+        provider.storefront = "GBR"
+        provider.offers = [offer(currency: "GBP", price: Decimal(399)/100)]
+        try useLocalPricingCatalog(quotes: [quote,quote])
+        let purchases = store()
+        await purchases.loadProducts()
+        XCTAssertTrue(purchases.products.isEmpty)
+    }
+
+    func testWithdrawnOrChangedInternationalOfferCannotOpenPayment() async throws {
+        provider.storefront = "JPN"
+        provider.offers = [offer(currency: "JPY", price: 600)]
+        let purchases = store()
+        for change in ["disable", "newManagedRegion", "credits", "offline", "switchStorefront"] {
+            provider.storefront = "JPN"
+            try useLocalPricingCatalog()
+            await purchases.loadProducts()
+            let product = try XCTUnwrap(purchases.products.first)
+            switch change {
+            case "disable": try useLocalPricingCatalog(capability: false)
+            case "newManagedRegion": try useLocalPricingCatalog(managed: ["CHN","USA","JPN"])
+            case "credits": try useLocalPricingCatalog(credits: 1_000_000)
+            case "offline": RecoveryURLProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
+            default: provider.storefront = "FRA"
+            }
+            await purchases.purchase(product)
+            XCTAssertEqual(provider.purchaseCount, 0, change)
+            XCTAssertTrue(purchases.products.isEmpty, change)
+        }
     }
 
     func testLegacyCatalogCannotAuthorizeDollarPurchases() async throws {

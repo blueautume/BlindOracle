@@ -142,17 +142,15 @@ struct VerifiedAccountPurchase: Sendable {
                 return
             }
             observedStorefront = storefront; hasObservedStorefront = true
-            guard let storefront, storefront == "CHN" || storefront == "USA" else {
+            guard let storefront, AccountProductCatalog.isStorefront(storefront) else {
                 message = storefront == nil
                     ? L10n.text("暂时无法确认 App Store 地区，请重新加载购买选项。", "Your App Store region is unavailable. Please reload purchase options.")
                     : L10n.text("当前 App Store 地区暂不支持补充额度。", "Top-ups are not available in your App Store region.")
                 return
             }
             do {
-                let catalog: AccountProductCatalog = try await authorized(expectedGeneration: context.generation) { [api] token in
-                    try await api.products(token: token)
-                }
-                let ids = Set(catalog.products.filter { $0.approvedPrice(for: storefront) != nil }.map(\.productID).filter { !$0.isEmpty })
+                let catalog = try await productCatalog(generation: context.generation)
+                let ids = Set(catalog.products.filter { $0.pricing(for: storefront) != nil }.map(\.productID).filter { !$0.isEmpty })
                 let loaded = ids.isEmpty ? [] : try await provider.products(for: ids)
                 let finalStorefront = await provider.currentStorefront()
                 guard expectedLocalDataGeneration == localDataGeneration, await sessions.sessionGeneration() == context.generation else { return }
@@ -162,15 +160,8 @@ struct VerifiedAccountPurchase: Sendable {
                     message = storefrontChangedMessage
                     return
                 }
-                products = loaded.compactMap { product -> AccountPurchaseProduct? in
-                    guard product.isConsumable,
-                          let approved = catalog.products.first(where: { $0.productID == product.id }),
-                          let price = approved.approvedPrice(for: storefront),
-                          product.currency == price.currency, product.price * 1000 == price.priceMilliunits else { return nil }
-                    var offer = product
-                    offer.allowanceTokens = approved.credits.flatMap { $0 > 0 ? $0 : nil }
-                    return offer
-                }.sorted { $0.price < $1.price }
+                products = loaded.compactMap { offer($0, catalog: catalog, storefront: storefront) }
+                    .sorted { $0.price < $1.price }
                 allowedProductIDs = Set(products.map(\.id)); loadedStorefront = storefront
                 needsProductReload = false
                 if products.isEmpty {
@@ -207,6 +198,24 @@ struct VerifiedAccountPurchase: Sendable {
         guard !hasUnresolvedPurchase else {
             message = L10n.text("有购买正在核对，请先点“核对购买”，无需再次付款。", "A purchase is awaiting verification. Use Check purchases before buying again.")
             return
+        }
+        if let expectedStorefront, !AccountProductCatalog.isLegacyStorefront(expectedStorefront) {
+            // Check again before opening Apple's payment sheet. The server may have stopped
+            // accepting local prices, changed a managed quote, or changed the token amount.
+            do {
+                let catalog = try await productCatalog(generation: context.generation)
+                guard expectedLocalDataGeneration == localDataGeneration, await sessions.sessionGeneration() == context.generation else { return }
+                guard offer(product, catalog: catalog, storefront: expectedStorefront) == product else {
+                    clearProductOffers()
+                    message = L10n.text("购买选项已更新，请重新加载并确认。", "The offer changed. Reload and confirm your selection.")
+                    return
+                }
+            } catch {
+                guard expectedLocalDataGeneration == localDataGeneration, await sessions.sessionGeneration() == context.generation else { return }
+                clearProductOffers()
+                message = L10n.text("暂时无法确认购买选项，请重新加载。", "The offer couldn’t be confirmed. Please reload.")
+                return
+            }
         }
         let storefront = await provider.currentStorefront()
         guard expectedLocalDataGeneration == localDataGeneration, await sessions.sessionGeneration() == context.generation else { return }
@@ -308,6 +317,18 @@ struct VerifiedAccountPurchase: Sendable {
         pendingApprovalAccounts.contains(accountID) || uncertainPurchaseAccounts.contains(accountID)
             || !(unresolvedByAccount[accountID] ?? []).isEmpty
     }
+    private func productCatalog(generation: UUID) async throws -> AccountProductCatalog {
+        try await authorized(expectedGeneration: generation) { [api] token in try await api.products(token: token) }
+    }
+
+    private func offer(_ product: AccountPurchaseProduct, catalog: AccountProductCatalog, storefront: String) -> AccountPurchaseProduct? {
+        guard product.isConsumable, let item = catalog.products.first(where: { $0.productID == product.id }),
+              let policy = item.pricing(for: storefront), policy.accepts(price: product.price, currency: product.currency) else { return nil }
+        var result = product
+        result.allowanceTokens = item.credits.flatMap { $0 > 0 ? $0 : nil }
+        return result
+    }
+
     private var storefrontChangedMessage: String {
         L10n.text("App Store 地区已变化，请核对重新加载后的购买选项。", "Your App Store region changed. Review the reloaded purchase options.")
     }

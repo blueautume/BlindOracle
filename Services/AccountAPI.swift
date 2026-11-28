@@ -169,6 +169,44 @@ struct AccountProductCatalog: Decodable, Sendable {
         var priceMilliunits: Decimal
         enum CodingKeys: String, CodingKey { case storefront, currency, priceMilliunits = "price_milliunits" }
     }
+    enum Pricing: Sendable {
+        case configured(Price)
+        case storeKit
+
+        func accepts(price: Decimal, currency: String) -> Bool {
+            guard AccountProductCatalog.isCurrency(currency), price > 0, price <= 1_000_000_000 else { return false }
+            let milliunits = price * 1000
+            guard AccountProductCatalog.isValidMilliunits(milliunits) else { return false }
+            switch self {
+            case .configured(let approved):
+                return currency == approved.currency && milliunits == approved.priceMilliunits
+            case .storeKit: return true
+            }
+        }
+    }
+
+    private static func isThreeLetterCode(_ code: String) -> Bool {
+        code.utf8.count == 3 && code.utf8.allSatisfy { (65...90).contains($0) }
+    }
+
+    static func isStorefront(_ code: String) -> Bool {
+        isThreeLetterCode(code) && code != "XXX" && code != "ZZZ"
+    }
+
+    private static func isCurrency(_ code: String) -> Bool {
+        isThreeLetterCode(code) && code != "XXX" && code != "XTS"
+    }
+
+    private static func isValidMilliunits(_ value: Decimal) -> Bool {
+        guard !value.isNaN, value > 0, value <= 1_000_000_000_000 else { return false }
+        var amount = value
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &amount, 0, .plain)
+        return rounded == value
+    }
+
+    static func isLegacyStorefront(_ code: String) -> Bool { code == "CHN" || code == "USA" }
+
     struct Item: Decodable, Sendable {
         var productID: String
         var name: String
@@ -176,7 +214,12 @@ struct AccountProductCatalog: Decodable, Sendable {
         var priceMilliunits: Decimal
         var credits: Int?
         var prices: [Price]?
-        enum CodingKeys: String, CodingKey { case productID = "product_id", name, currency, credits, prices, priceMilliunits = "price_milliunits" }
+        private let configuredStorefronts: Set<String>?
+
+        enum CodingKeys: String, CodingKey {
+            case productID = "product_id", name, currency, credits, prices, priceMilliunits = "price_milliunits"
+            case storeKitLocalPricing = "storekit_local_pricing", configuredStorefronts = "configured_storefronts"
+        }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -185,31 +228,34 @@ struct AccountProductCatalog: Decodable, Sendable {
             currency = try values.decode(String.self, forKey: .currency)
             priceMilliunits = try values.decode(Decimal.self, forKey: .priceMilliunits)
             credits = try values.decodeIfPresent(Int.self, forKey: .credits)
-            // Only an absent field is a legacy catalog. An explicit empty list
-            // disables offers, and malformed/null regional prices fail closed.
             prices = values.contains(.prices) ? try values.decode([Price].self, forKey: .prices) : nil
+            // Both capability fields are required. Historical managed regions stay managed
+            // even when their current quote was removed and no longer appears in prices.
+            if (try? values.decode(Bool.self, forKey: .storeKitLocalPricing)) == true,
+               let regions = try? values.decode([String].self, forKey: .configuredStorefronts),
+               regions.contains("CHN"), regions.contains("USA"), regions.allSatisfy(AccountProductCatalog.isStorefront) {
+                configuredStorefronts = Set(regions)
+            } else {
+                configuredStorefronts = nil
+            }
         }
 
-        func approvedPrice(for storefront: String) -> Price? {
-            let expectedCurrency: String
-            switch storefront {
-            case "CHN": expectedCurrency = "CNY"
-            case "USA": expectedCurrency = "USD"
-            default: return nil
-            }
+        func pricing(for storefront: String) -> Pricing? {
+            guard AccountProductCatalog.isStorefront(storefront) else { return nil }
+            let legacy = AccountProductCatalog.isLegacyStorefront(storefront)
+            if !legacy && (configuredStorefronts == nil || prices?.isEmpty != false || (credits ?? 0) <= 0) { return nil }
             let matches: [Price]
-            if let prices { matches = prices.filter { $0.storefront == storefront } }
-            else if storefront == "CHN" {
+            if let prices {
+                matches = prices.filter { $0.storefront == storefront }
+            } else if storefront == "CHN" {
                 matches = [Price(storefront: storefront, currency: currency, priceMilliunits: priceMilliunits)]
             } else { return nil }
+            if matches.isEmpty, !legacy, configuredStorefronts?.contains(storefront) == false { return .storeKit }
             guard matches.count == 1, let price = matches.first,
-                  price.currency == expectedCurrency, !price.priceMilliunits.isNaN,
-                  price.priceMilliunits > 0, price.priceMilliunits <= Decimal(Int64.max) else { return nil }
-            var amount = price.priceMilliunits
-            var rounded = Decimal()
-            NSDecimalRound(&rounded, &amount, 0, .plain)
-            guard rounded == amount else { return nil }
-            return price
+                  AccountProductCatalog.isCurrency(price.currency), AccountProductCatalog.isValidMilliunits(price.priceMilliunits),
+                  storefront != "CHN" || price.currency == "CNY",
+                  storefront != "USA" || price.currency == "USD" else { return nil }
+            return .configured(price)
         }
     }
     var products: [Item]
