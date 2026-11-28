@@ -1,6 +1,28 @@
 import XCTest
 
 final class DataLibraryUITests: XCTestCase {
+    @MainActor func testSavedProfilesAndReadingMethodsWithoutFooterInBothLanguages() {
+        for language in ["zh-Hans", "en"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reading-library",
+                                   "--ui-testing-reset-language", "-oracle.appLanguage", language]
+            app.launch()
+            let english = language == "en"
+            let tab = app.buttons[english ? "Data" : "数据"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 10))
+            tab.tap()
+            XCTAssertTrue(app.staticTexts[english ? "Saved profiles" : "留存资料"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["addProfile"].isHittable)
+            XCTAssertTrue(profileRow("陈平", in: app).isHittable)
+            XCTAssertFalse(app.staticTexts[english ? "Find profiles by name or code. Details can be left blank."
+                                               : "可用名字或代号选取档案。资料可以留空。"].exists)
+            XCTAssertTrue(app.staticTexts[english ? "Reading methods" : "推演方法"].exists)
+            XCTAssertTrue(app.buttons["localMethodsDirectory"].isHittable)
+            capture("data-saved-profiles-\(language)", in: app)
+            app.terminate()
+        }
+    }
+
     @MainActor func testCastingModeDefaultsAppearOnlyInTheirMethodDetails() {
         let app = castingPreferencesApp()
         app.launch()

@@ -115,11 +115,6 @@ struct DataLibraryView: View {
                         }
                         .textCase(nil)
                         .padding(.bottom, 4)
-                    } footer: {
-                        Text(L10n.text("可用名字或代号选取档案。资料可以留空。", "Find profiles by name or code. Details can be left blank."))
-                            .font(.system(size: 12)).foregroundStyle(InkTheme.secondary)
-                            .textCase(nil)
-                            .padding(.top, 4)
                     }
 
                     Section {
