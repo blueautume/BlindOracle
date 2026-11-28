@@ -38,29 +38,66 @@ final class AccountServiceTests: XCTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-access")
             if url.path.hasSuffix("/referrals/me") || url.path.hasSuffix("/referrals/me/") {
                 XCTAssertEqual(request.httpMethod, "GET")
-                return .init(body: #"{"code":"MY6R8H","inviter_hint":null}"#)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Referral-Reward-Version"), "1")
+                return .init(body: #"{"code":"MY6R8H","inviter_hint":null,"reward_amount":450000}"#)
             }
             if url.path.contains("/referrals/redeem") {
                 XCTAssertEqual(request.httpMethod, "POST")
-                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: AuthURLProtocol.body(request)) as? [String: String])
-                XCTAssertEqual(body, ["code": "RY7K2M"])
-                return .init(body: #"{"code":"MY6R8H","inviter_hint":"7K2M"}"#)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Referral-Reward-Version"), "1")
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: AuthURLProtocol.body(request)) as? [String: Any])
+                XCTAssertEqual(body["code"] as? String, "RY7K2M")
+                XCTAssertEqual(body["expected_reward_amount"] as? Int, 450_000)
+                return .init(body: #"{"code":"MY6R8H","inviter_hint":"7K2M","reward_amount":500000,"credited_amount":450000}"#)
             }
             XCTAssertTrue(url.path.contains("/wallet/receipts"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-Referral-Reward-Version"))
             XCTAssertEqual(url.query, "page=2")
-            return .init(body: #"{"count":31,"next":null,"previous":"ignored","results":[{"id":"\#(receiptID)","source":"referee","peer_hint":"7K2M","amount":300000,"created_at":"2026-11-29T12:45:55.123456+08:00"}]}"#)
+            return .init(body: #"{"count":31,"next":null,"previous":"ignored","results":[{"id":"\#(receiptID)","source":"referee","peer_hint":"7K2M","amount":450000,"created_at":"2026-11-29T12:45:55.123456+08:00"}]}"#)
         }
         let before = try await client.referral(token: "fixture-access")
         XCTAssertNil(before.inviterHint)
-        let after = try await client.redeemReferral("RY7K2M", token: "fixture-access")
-        XCTAssertEqual(after, AccountReferral(code: "MY6R8H", inviterHint: "7K2M"))
+        XCTAssertEqual(before.rewardAmount, 450_000)
+        XCTAssertNil(before.creditedAmount)
+        let after = try await client.redeemReferral("RY7K2M", token: "fixture-access", expectedRewardAmount: before.rewardAmount)
+        XCTAssertEqual(after, AccountReferral(code: "MY6R8H", inviterHint: "7K2M", rewardAmount: 500_000, creditedAmount: 450_000))
         let page = try await client.receipts(page: 2, token: "fixture-access")
         let row = try XCTUnwrap(page.results.first)
         XCTAssertNil(page.next)
         XCTAssertEqual(row.id, receiptID)
-        XCTAssertEqual(row.amount, 300_000)
+        XCTAssertEqual(row.amount, after.creditedAmount)
         XCTAssertNotNil(row.date)
         XCTAssertEqual(AppLanguage.$override.withValue(.simplifiedChinese) { row.title }, "接受好友 7K2M 邀请")
+    }
+
+    func testLegacyReferralResponsesLeaveBothAmountsUnknown() async throws {
+        let client = api()
+        AuthURLProtocol.handler = { request in
+            if request.httpMethod == "POST" {
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: AuthURLProtocol.body(request)) as? [String: String])
+                XCTAssertEqual(payload, ["code": "RY7K2M"])
+                return .init(body: #"{"code":"MY6R8H","inviter_hint":"7K2M"}"#)
+            }
+            return .init(body: #"{"code":"MY6R8H","inviter_hint":null}"#)
+        }
+        let offer = try await client.referral(token: "fixture-access")
+        XCTAssertNil(offer.rewardAmount)
+        let result = try await client.redeemReferral("RY7K2M", token: "fixture-access", expectedRewardAmount: offer.rewardAmount)
+        XCTAssertEqual(result.inviterHint, "7K2M")
+        XCTAssertNil(result.rewardAmount)
+        XCTAssertNil(result.creditedAmount)
+    }
+
+    func testChangedReferralRewardRequiresConfirmation() async throws {
+        let client = api()
+        AuthURLProtocol.handler = { _ in .init(status: 409, body: #"{"error":{"code":"reward_amount_changed"}}"#) }
+        do {
+            _ = try await client.redeemReferral("RY7K2M", token: "fixture-access", expectedRewardAmount: 450_000)
+            XCTFail("A changed reward must be reviewed before claiming")
+        } catch let error as AccountAPIError {
+            XCTAssertEqual(error, .server(status: 409, code: "reward_amount_changed"))
+            XCTAssertEqual(AppLanguage.$override.withValue(.simplifiedChinese) { error.errorDescription },
+                           "赠额已调整，请确认新额度后再领取。")
+        }
     }
 
     @MainActor func testUnsupportedReferralsLeaveExistingSessionAndWalletUsable() async throws {

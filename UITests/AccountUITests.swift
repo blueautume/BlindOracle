@@ -129,23 +129,41 @@ final class AccountUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["remainingQuotaPercentage"].label, "剩余 100%")
     }
 
-    @MainActor func testReferralClaimAndTokenReceipts() {
-        let app = launch(["--ui-testing-reset"])
+    @MainActor private func openInvitation(_ options: [String] = []) -> XCUIApplication {
+        let app = launch(["--ui-testing-reset"] + options)
         let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
-        XCTAssertTrue(data.waitForExistence(timeout: 15)); data.tap()
+        XCTAssertTrue(data.waitForExistence(timeout: 15))
+        data.tap()
         app.buttons["usageEntry"].tap()
         let invitation = app.buttons["referralEntry"]
         XCTAssertTrue(invitation.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["refreshAccount"].exists)
         invitation.tap()
+        XCTAssertTrue(app.textFields["friendReferralCode"].waitForExistence(timeout: 5))
+        return app
+    }
+
+    @MainActor func testReferralClaimAndTokenReceipts() {
+        let app = openInvitation(["--ui-testing-referral-replay"])
         let field = app.textFields["friendReferralCode"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let claim = app.buttons["claimReferral"]
+        let copy = app.buttons["copyReferralCode"]
+        XCTAssertFalse(claim.isEnabled)
+        XCTAssertTrue(app.staticTexts["referralRewardTerms"].label.contains("500,000"))
+        capture("invitation-unbound", app: app)
+        copy.tap()
+        XCTAssertEqual(copy.label, "邀请码已复制")
         field.tap()
-        field.typeText("RY7K2M")
-        app.buttons["claimReferral"].tap()
-        XCTAssertTrue(app.staticTexts["300,000 Token 已到账。"].waitForExistence(timeout: 5))
+        field.typeText("ry7k2m")
+        XCTAssertTrue(claim.isEnabled)
+        capture("invitation-keyboard", app: app)
+        claim.tap()
+        let credit = app.staticTexts["referralCreditMessage"]
+        XCTAssertTrue(credit.waitForExistence(timeout: 5))
+        XCTAssertEqual(credit.label, "450,000 Token 已到账。")
         XCTAssertFalse(field.exists)
-        XCTAssertTrue(app.buttons["copyReferralCode"].exists)
+        XCTAssertEqual(element("acceptedInvitation", in: app).label, "你已经接受「好友 · 7K2M」的邀请。")
+        capture("invitation-credited", app: app)
         app.buttons["closeReferral"].tap()
         let gauge = element("remainingQuotaProgress", in: app)
         XCTAssertTrue(gauge.waitForExistence(timeout: 5))
@@ -153,9 +171,45 @@ final class AccountUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Token记录"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "接受好友 7K2M 邀请")).firstMatch.exists)
         app.buttons["closeTokenReceipts"].tap()
-        invitation.tap()
-        XCTAssertTrue(app.staticTexts["你已经被「好友 · 7K2M」邀请，无法重复受邀。"].waitForExistence(timeout: 5))
+        app.buttons["referralEntry"].tap()
+        XCTAssertTrue(element("acceptedInvitation", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(credit.exists)
         XCTAssertFalse(field.exists)
+        capture("invitation-bound", app: app)
+    }
+
+    @MainActor func testReferralOnOlderServerShowsNoUnverifiedAmount() {
+        let app = openInvitation(["--ui-testing-referral-legacy"])
+        let terms = app.staticTexts["referralRewardTerms"]
+        XCTAssertEqual(terms.label, "尚未受邀的朋友填入你的邀请码后，你和朋友都可获得赠送额度。")
+        let field = app.textFields["friendReferralCode"]
+        field.tap()
+        field.typeText("RY7K2M\n")
+        let credit = app.staticTexts["referralCreditMessage"]
+        XCTAssertTrue(credit.waitForExistence(timeout: 5))
+        XCTAssertEqual(credit.label, "可在 Token记录查看赠额。")
+        XCTAssertFalse(field.exists)
+    }
+
+    @MainActor func testChangedReferralRewardRequiresAnotherConfirmation() {
+        let app = openInvitation(["--ui-testing-referral-changed"])
+        let field = app.textFields["friendReferralCode"]
+        let terms = app.staticTexts["referralRewardTerms"]
+        XCTAssertTrue(terms.label.contains("500,000"))
+        field.tap()
+        field.typeText("RY7K2M")
+        app.buttons["claimReferral"].tap()
+        let error = app.staticTexts["referralClaimError"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(error.label.contains("650,000"))
+        XCTAssertTrue(terms.label.contains("650,000"))
+        XCTAssertEqual(field.value as? String, "RY7K2M")
+        XCTAssertFalse(app.staticTexts["referralCreditMessage"].exists)
+        capture("invitation-reconfirm", app: app)
+        app.buttons["claimReferral"].tap()
+        let credit = app.staticTexts["referralCreditMessage"]
+        XCTAssertTrue(credit.waitForExistence(timeout: 5))
+        XCTAssertEqual(credit.label, "650,000 Token 已到账。")
     }
 
     @MainActor func testDeletionRequiresExactAccountConfirmationAndCancellationKeepsRecords() {

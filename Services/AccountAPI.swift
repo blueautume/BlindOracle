@@ -121,7 +121,11 @@ struct AccountUsageSummary: Decodable, Equatable, Sendable {
 struct AccountReferral: Decodable, Equatable, Sendable {
     let code: String
     let inviterHint: String?
-    enum CodingKeys: String, CodingKey { case code, inviterHint = "inviter_hint" }
+    let rewardAmount: Int?
+    let creditedAmount: Int?
+    enum CodingKeys: String, CodingKey {
+        case code, inviterHint = "inviter_hint", rewardAmount = "reward_amount", creditedAmount = "credited_amount"
+    }
 }
 
 struct TokenReceipt: Decodable, Identifiable, Sendable {
@@ -250,6 +254,8 @@ enum AccountAPIError: Error, LocalizedError, Equatable {
                 L10n.text("请输入好友的邀请码。", "Enter a friend’s invitation code.")
             case (409, "already_referred"):
                 L10n.text("你已接受过好友邀请。", "You’ve already accepted an invitation.")
+            case (409, "reward_amount_changed"):
+                L10n.text("赠额已调整，请确认新额度后再领取。", "The reward has changed. Review the new amount before claiming.")
             case (403, "sandbox_proof_already_bound"):
                 L10n.text("测试登录暂时受限。请稍后重试；若仍无法登录，请联系支持。", "Test sign-in is currently restricted. Try again later or contact support if the issue continues.")
             case (403, "sandbox_app_transaction_required"), (403, "sandbox_app_transaction_invalid"):
@@ -280,6 +286,7 @@ struct AppleSignInChallengeConnectivityError: Error { }
 /// Account metadata only. Questions, profiles, answers and provider keys never enter this API.
 actor AccountAPI {
     static var baseURL: URL { ServiceEnvironment.current.baseURL }
+    private static let referralHeaders = ["X-Referral-Reward-Version": "1"]
     private let session: URLSession
     private let challengeSession: URLSession
     private let requestBaseURL: URL
@@ -301,7 +308,7 @@ actor AccountAPI {
         challengeSession = URLSession(configuration: challengeConfiguration)
     }
     func challenge(reportConnectivityFailure: Bool = false) async throws -> AppleLoginChallenge {
-        try await decode("auth/apple/challenge/", method: "POST", body: [:],
+        try await decode("auth/apple/challenge/", method: "POST", body: [String: String](),
                          requestSession: challengeSession, reportConnectivityFailure: reportConnectivityFailure)
     }
     func signIn(challengeID: String, identityToken: String, authorizationCode: String, fullName: String?) async throws -> AccountTokenResponse {
@@ -317,9 +324,17 @@ actor AccountAPI {
     func user(token: String) async throws -> AccountUser { try await decode("me/", token: token) }
     func wallet(token: String) async throws -> AccountWallet { try await decode("wallet/", token: token) }
     func usage(token: String) async throws -> AccountUsageSummary { try await decode("usage/summary/", token: token) }
-    func referral(token: String) async throws -> AccountReferral { try await decode("referrals/me/", token: token) }
-    func redeemReferral(_ code: String, token: String) async throws -> AccountReferral {
-        try await decode("referrals/redeem/", method: "POST", token: token, body: ["code": code])
+    func referral(token: String) async throws -> AccountReferral {
+        try await decode("referrals/me/", token: token, headers: Self.referralHeaders)
+    }
+    func redeemReferral(_ code: String, token: String, expectedRewardAmount: Int? = nil) async throws -> AccountReferral {
+        struct Redemption: Encodable {
+            let code: String
+            let expectedRewardAmount: Int?
+            enum CodingKeys: String, CodingKey { case code, expectedRewardAmount = "expected_reward_amount" }
+        }
+        return try await decode("referrals/redeem/", method: "POST", token: token,
+                                body: Redemption(code: code, expectedRewardAmount: expectedRewardAmount), headers: Self.referralHeaders)
     }
     func receipts(page: Int, token: String) async throws -> TokenReceiptPage {
         try await decode("wallet/receipts/", token: token, queryItems: [URLQueryItem(name: "page", value: String(page))])
@@ -345,9 +360,9 @@ actor AccountAPI {
     }
     func deleteUser(token: String) async throws { _ = try await send("me/", method: "DELETE", token: token) }
     private func decode<T: Decodable>(_ path: String, method: String = "GET", token: String? = nil,
-                                     body: [String: String]? = nil, requestSession: URLSession? = nil,
+                                     body: (any Encodable)? = nil, headers: [String: String] = [:], requestSession: URLSession? = nil,
                                      reportConnectivityFailure: Bool = false, queryItems: [URLQueryItem] = []) async throws -> T {
-        let data = try await send(path, method: method, token: token, body: body, requestSession: requestSession,
+        let data = try await send(path, method: method, token: token, body: body, headers: headers, requestSession: requestSession,
                                   reportConnectivityFailure: reportConnectivityFailure, queryItems: queryItems)
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw AccountAPIError.invalidResponse }

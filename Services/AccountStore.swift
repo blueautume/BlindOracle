@@ -35,6 +35,8 @@ enum AccountAccessState: Equatable {
     #if DEBUG
     private var debugUIFixture = false
     private var fixtureInviter: String?
+    private var fixtureRewardAmount: Int?
+    private var fixtureReceiptAmount = 500_000
     #endif
     init(api: AccountAPI = AccountAPI(), sessions: AccountSessionManager = .shared,
          localDataVault: LocalVault = .shared, localDataErasure: (@MainActor () async throws -> Void)? = nil) {
@@ -52,6 +54,14 @@ enum AccountAccessState: Equatable {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-local") {
             store.debugUIFixture = true; store.restored = true
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-referral-legacy") {
+                store.fixtureReceiptAmount = 300_000
+            } else {
+                store.fixtureRewardAmount = store.fixtureReceiptAmount
+                if ProcessInfo.processInfo.arguments.contains("--ui-testing-referral-replay") {
+                    store.fixtureReceiptAmount = 450_000
+                }
+            }
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-auth-signed-out") {
                 store.accessState = .signedOut
                 if ProcessInfo.processInfo.arguments.contains("--ui-testing-auth-proof-restricted") {
@@ -333,22 +343,32 @@ enum AccountAccessState: Equatable {
     func referral(for accountID: String) async throws -> AccountReferral {
         #if DEBUG
         if debugUIFixture && accountID == user?.id {
-            return AccountReferral(code: "MY6R8H", inviterHint: fixtureInviter)
+            return AccountReferral(code: "MY6R8H", inviterHint: fixtureInviter, rewardAmount: fixtureRewardAmount, creditedAmount: nil)
         }
         #endif
         return try await requestForAccount(accountID) { api, token in try await api.referral(token: token) }
     }
-    func redeemReferral(_ code: String, for accountID: String) async throws -> AccountReferral {
+    func redeemReferral(_ code: String, for accountID: String, expectedRewardAmount: Int? = nil) async throws -> AccountReferral {
         #if DEBUG
         if debugUIFixture && accountID == user?.id {
             guard code == "RY7K2M" else {
                 throw AccountAPIError.server(status: 400, code: code == "MY6R8H" ? "self_referral" : "invalid_code")
             }
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-referral-changed") {
+                fixtureRewardAmount = 650_000
+                fixtureReceiptAmount = 650_000
+            }
+            if fixtureInviter == nil, let expectedRewardAmount, expectedRewardAmount != fixtureRewardAmount {
+                throw AccountAPIError.server(status: 409, code: "reward_amount_changed")
+            }
             fixtureInviter = String(code.suffix(4))
-            return AccountReferral(code: "MY6R8H", inviterHint: fixtureInviter)
+            return AccountReferral(code: "MY6R8H", inviterHint: fixtureInviter, rewardAmount: fixtureRewardAmount,
+                                   creditedAmount: fixtureRewardAmount == nil ? nil : fixtureReceiptAmount)
         }
         #endif
-        return try await requestForAccount(accountID) { api, token in try await api.redeemReferral(code, token: token) }
+        return try await requestForAccount(accountID) { api, token in
+            try await api.redeemReferral(code, token: token, expectedRewardAmount: expectedRewardAmount)
+        }
     }
     func receipts(page: Int, for accountID: String) async throws -> TokenReceiptPage {
         #if DEBUG
@@ -357,7 +377,7 @@ enum AccountAccessState: Equatable {
                                         source: "welcome", peerHint: nil, amount: 300_000, createdAt: "2026-10-18T10:21:00Z")]
             if let fixtureInviter {
                 entries.insert(TokenReceipt(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
-                                            source: "referee", peerHint: fixtureInviter, amount: 300_000,
+                                            source: "referee", peerHint: fixtureInviter, amount: fixtureReceiptAmount,
                                             createdAt: "2026-11-29T15:20:00Z"), at: 0)
             }
             return TokenReceiptPage(next: nil, results: entries)
