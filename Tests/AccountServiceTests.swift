@@ -9,6 +9,21 @@ final class AccountServiceTests: XCTestCase {
         return AccountAPI(configuration: configuration)
     }
     override func tearDown() { AuthURLProtocol.handler = nil; super.tearDown() }
+    func testHomeQuestionCatalogLoadsWithoutAnAccountInEachEnvironment() async throws {
+        for environment in [ServiceEnvironment.sandbox, .production] {
+            AuthURLProtocol.handler = { request in
+                XCTAssertEqual(request.url, environment.baseURL.appendingPathComponent("home/questions/"))
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                return .init(body: #"{"questions":[{"id":"53a376b3-faaa-5108-b9c4-106b20b15c01","zh_hans":"最近的工作，该进还是该守？","en":"Is it time to make a move at work, or should I stay put?"}]}"#)
+            }
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [AuthURLProtocol.self]
+            let context = AppServiceContext(environment: environment, appTransactionJWS: nil, source: .production)
+            let rows = try await AccountAPI(configuration: configuration, context: context).homeQuestions()
+            XCTAssertEqual(rows, [HomeQuestion.bundled[0]])
+        }
+    }
     func testGiftPushInstallationSendsExplicitNullToDisableDelivery() async throws {
         let installation = try XCTUnwrap(UUID(uuidString: "AA896DD9-E7D6-4CA5-A070-510093C28F6A"))
         AuthURLProtocol.handler = { request in

@@ -329,7 +329,7 @@ enum AccountAPIError: Error, LocalizedError, Equatable {
 /// Kept internal to the challenge flow so the account UI can await network access.
 struct AppleSignInChallengeConnectivityError: Error { }
 
-/// Account metadata only. Questions, profiles, answers and provider keys never enter this API.
+/// Account services and the public starter-question catalog. User conversations and profiles stay outside this API.
 actor AccountAPI {
     static var baseURL: URL { ServiceEnvironment.current.baseURL }
     private static let referralHeaders = ["X-Referral-Reward-Version": "1"]
@@ -366,6 +366,10 @@ actor AccountAPI {
     }
     func refresh(_ token: String) async throws -> AccountTokenResponse {
         try await decode("auth/refresh/", method: "POST", body: ["refresh_token": token])
+    }
+    func homeQuestions() async throws -> [HomeQuestion] {
+        let response: HomeQuestionCatalog = try await decode("home/questions/")
+        return response.questions
     }
     func user(token: String) async throws -> AccountUser { try await decode("me/", token: token) }
     func wallet(token: String) async throws -> AccountWallet { try await decode("wallet/", token: token) }

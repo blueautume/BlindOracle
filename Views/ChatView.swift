@@ -15,7 +15,7 @@ struct ChatView: View {
     @State private var inspectingActivities = false
     @State private var followsLatest = true
     @FocusState private var composing: Bool
-    private let suggestions = [L10n.text("最近的工作，该进还是该守？", "Is it time to make a move at work, or should I stay put?"), L10n.text("这段关系，我该如何往前走？", "How should I move forward in this relationship?"), L10n.text("心里有件事，想听一句建议。", "Something’s on my mind. Can you offer some advice?")]
+
 
     var body: some View {
         NavigationStack {
@@ -238,32 +238,7 @@ struct ChatView: View {
                 .blendMode(.multiply)
                 .mask { RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.68), .init(color: .clear, location: 1)], center: .center, startRadius: 0, endRadius: 120) }
                 .padding(.top, 18).accessibilityLabel(L10n.text("水墨绘制的瞎子", "Ink portrait of the Oracle"))
-            Text(L10n.text("问一事，听一言。", "Ask a question. Hear a thought."))
-                .font(.system(size: 27, weight: .regular, design: .serif)).tracking(AppLanguage.current.isEnglish ? 0 : 3)
-                .foregroundStyle(InkTheme.ink).multilineTextAlignment(.center).padding(.top, 10)
-            Text(L10n.text("坐吧。把心里那件事，说给我听。", "Take a seat. Tell me what’s on your mind."))
-                .font(.system(size: 14, design: .serif)).foregroundStyle(InkTheme.secondary)
-                .multilineTextAlignment(.center).padding(.top, 14)
-            HStack(spacing: 12) {
-                Rectangle().fill(InkTheme.line).frame(width: 30, height: 0.6)
-                Text(L10n.text("此刻 · 此地 · 此问", "This moment · This place · This question")).font(.system(size: 10))
-                    .tracking(AppLanguage.current.isEnglish ? 0.6 : 3).multilineTextAlignment(.center)
-                    .foregroundStyle(InkTheme.secondary)
-                Rectangle().fill(InkTheme.line).frame(width: 30, height: 0.6)
-            }.padding(.top, 30).padding(.bottom, 24)
-            VStack(spacing: 0) {
-                ForEach(Array(suggestions.enumerated()), id: \.offset) { index, item in
-                    Button { draft = item; submit() } label: {
-                        HStack(spacing: 14) {
-                            Text(InkTheme.stepNumber(at: index)).font(.system(size: 11, design: .serif)).foregroundStyle(InkTheme.cinnabar.opacity(0.7))
-                            Text(item).font(.system(size: 14, design: .serif)).foregroundStyle(InkTheme.ink.opacity(0.85))
-                            Spacer(minLength: 2)
-                            Image(systemName: "arrow.up.left").font(.system(size: 10)).foregroundStyle(InkTheme.secondary.opacity(0.6))
-                        }.padding(.vertical, 15)
-                    }.buttonStyle(.plain)
-                    if index < 2 { Divider().overlay(InkTheme.line.opacity(0.5)) }
-                }
-            }.padding(.horizontal, 18).background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+            WelcomeQuestions { question in draft = question; submit() }
         }.frame(maxWidth: 430)
     }
 
@@ -508,4 +483,59 @@ private struct TranscriptEdgeEffect: ViewModifier {
         if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(true, for: .bottom) }
         else { content }
     }
+}
+
+private struct WelcomeQuestions: View {
+    @EnvironmentObject private var account: AccountStore
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var questions = HomeQuestions()
+    @State private var reload = UUID()
+    let choose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            if questions.canRefresh {
+                Button { questions.refresh() } label: {
+                    Image(systemName: "arrow.clockwise").font(.subheadline)
+                        .foregroundStyle(InkTheme.secondary).frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(L10n.text("换一组问题", "Show other questions"))
+                .accessibilityIdentifier("refreshHomeQuestions")
+            }
+            if !questions.visible.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(questions.visible.enumerated()), id: \.element.id) { index, question in
+                        if index > 0 { Divider().overlay(InkTheme.line.opacity(0.5)) }
+                        let text = question.text(in: .current)
+                        Button { choose(text) } label: {
+                            HStack(spacing: 14) {
+                                Text(InkTheme.stepNumber(at: index)).font(.system(size: 11, design: .serif))
+                                    .foregroundStyle(InkTheme.cinnabar.opacity(0.7)).accessibilityHidden(true)
+                                Text(text).font(.subheadline).fontDesign(.serif).foregroundStyle(InkTheme.ink.opacity(0.85))
+                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 2)
+                                Image(systemName: "arrow.up.left").font(.system(size: 10))
+                                    .foregroundStyle(InkTheme.secondary.opacity(0.6)).accessibilityHidden(true)
+                            }
+                            .padding(.vertical, 15).frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel(text)
+                        .accessibilityIdentifier("homeQuestion-\(question.id.uuidString)")
+                    }
+                }.padding(.horizontal, 18).background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .padding(.top, questions.canRefresh ? 4 : 28)
+        .task(id: Request(user: account.user?.id, reload: reload)) {
+            await questions.load(for: account.user?.id, environment: .current) {
+                try await account.homeQuestions()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { reload = UUID() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in reload = UUID() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in reload = UUID() }
+    }
+
+    private struct Request: Equatable { let user: String?; let reload: UUID }
 }

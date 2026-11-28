@@ -84,9 +84,10 @@ struct AccountTopUpView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(InkTheme.ink).frame(width: 34, height: 34)
-                        .background(InkTheme.ink.opacity(0.045), in: Circle())
-                }.accessibilityLabel(L10n.text("关闭", "Close")).accessibilityIdentifier("closeTopUp")
+                        .foregroundStyle(InkTheme.ink)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("关闭", "Close")).accessibilityIdentifier("closeTopUp")
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { purchaseFooter }

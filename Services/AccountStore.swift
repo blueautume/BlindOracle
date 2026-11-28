@@ -340,6 +340,17 @@ enum AccountAccessState: Equatable {
         guard await sessions.sessionGeneration() == context.generation else { throw AccountAPIError.staleSession }
         return result
     }
+    func homeQuestions() async throws -> [HomeQuestion] {
+        #if DEBUG
+        if debugUIFixture {
+            if let json = ProcessInfo.processInfo.environment["UITEST_HOME_QUESTIONS"],
+               let bank = try? JSONDecoder().decode(HomeQuestionCatalog.self, from: Data(json.utf8)) { return bank.questions }
+            return HomeQuestion.bundled
+        }
+        #endif
+        return try await api.homeQuestions()
+    }
+
     func referral(for accountID: String) async throws -> AccountReferral {
         #if DEBUG
         if debugUIFixture && accountID == user?.id {

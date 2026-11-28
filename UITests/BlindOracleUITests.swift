@@ -1,6 +1,55 @@
 import XCTest
 
 final class BlindOracleUITests: XCTestCase {
+    @MainActor func testWelcomeShowsPortraitAndThreeOriginalQuestions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reset-language", "-oracle.appLanguage", "zh-Hans"]
+        app.launch()
+
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "homeQuestion-"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
+        XCTAssertEqual(rows.allElementsBoundByIndex.map(\.label), [
+            "最近的工作，该进还是该守？", "这段关系，我该如何往前走？", "心里有件事，想听一句建议。",
+        ])
+        let portrait = app.images["水墨绘制的瞎子"]
+        XCTAssertTrue(portrait.exists)
+        XCTAssertTrue(app.staticTexts["X I A  Z I"].exists)
+        XCTAssertFalse(app.staticTexts["问一事，听一言。"].exists)
+        XCTAssertFalse(app.staticTexts["坐吧。把心里那件事，说给我听。"].exists)
+        XCTAssertFalse(app.staticTexts["此刻 · 此地 · 此问"].exists)
+        XCTAssertGreaterThanOrEqual(rows.firstMatch.frame.minY - portrait.frame.maxY, 16)
+
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "welcome-default-questions"
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
+    @MainActor func testWelcomeRefreshDrawsOtherQuestionsWithoutStartingChat() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reset-language", "-oracle.appLanguage", "zh-Hans"]
+        let pool = (1...20).map { index in
+            ["id": UUID().uuidString, "zh_hans": "示例问题 \(index)", "en": "Example question \(index)"]
+        }
+        let payload = try JSONSerialization.data(withJSONObject: ["questions": pool])
+        app.launchEnvironment["UITEST_HOME_QUESTIONS"] = String(decoding: payload, as: UTF8.self)
+        app.launch()
+
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "homeQuestion-"))
+        let refresh = app.buttons["refreshHomeQuestions"]
+        XCTAssertTrue(refresh.waitForExistence(timeout: 15))
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertLessThanOrEqual(refresh.frame.maxY, rows.firstMatch.frame.minY + 1)
+        XCTAssertGreaterThan(refresh.frame.midX, rows.firstMatch.frame.midX)
+        let original = Set(rows.allElementsBoundByIndex.map(\.identifier))
+        refresh.tap()
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        let replacement = Set(rows.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(replacement.count, 3)
+        XCTAssertTrue(original.isDisjoint(with: replacement))
+        XCTAssertTrue(app.textFields["questionInput"].exists)
+    }
+
     @MainActor func testSettingsExposeNoModelProviderCredentialOrLocalModeControls() {
         for language in ["zh-Hans", "en"] {
             let app = XCUIApplication()
