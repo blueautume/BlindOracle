@@ -129,6 +129,35 @@ final class AccountUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["remainingQuotaPercentage"].label, "剩余 100%")
     }
 
+    @MainActor func testReferralClaimAndTokenReceipts() {
+        let app = launch(["--ui-testing-reset"])
+        let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
+        XCTAssertTrue(data.waitForExistence(timeout: 15)); data.tap()
+        app.buttons["usageEntry"].tap()
+        let invitation = app.buttons["referralEntry"]
+        XCTAssertTrue(invitation.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["refreshAccount"].exists)
+        invitation.tap()
+        let field = app.textFields["friendReferralCode"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("RY7K2M")
+        app.buttons["claimReferral"].tap()
+        XCTAssertTrue(app.staticTexts["300,000 Token 已到账。"].waitForExistence(timeout: 5))
+        XCTAssertFalse(field.exists)
+        XCTAssertTrue(app.buttons["copyReferralCode"].exists)
+        app.buttons["closeReferral"].tap()
+        let gauge = element("remainingQuotaProgress", in: app)
+        XCTAssertTrue(gauge.waitForExistence(timeout: 5))
+        gauge.tap()
+        XCTAssertTrue(app.navigationBars["Token记录"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "接受好友 7K2M 邀请")).firstMatch.exists)
+        app.buttons["closeTokenReceipts"].tap()
+        invitation.tap()
+        XCTAssertTrue(app.staticTexts["你已经被「好友 · 7K2M」邀请，无法重复受邀。"].waitForExistence(timeout: 5))
+        XCTAssertFalse(field.exists)
+    }
+
     @MainActor func testDeletionRequiresExactAccountConfirmationAndCancellationKeepsRecords() {
         let app = launch(["--ui-testing-reset", "--ui-testing-reading-library"])
         openDeletion(in: app)

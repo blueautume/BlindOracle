@@ -118,6 +118,46 @@ struct AccountUsageSummary: Decodable, Equatable, Sendable {
     }
 }
 
+struct AccountReferral: Decodable, Equatable, Sendable {
+    let code: String
+    let inviterHint: String?
+    enum CodingKeys: String, CodingKey { case code, inviterHint = "inviter_hint" }
+}
+
+struct TokenReceipt: Decodable, Identifiable, Sendable {
+    let id: UUID
+    let source: String
+    let peerHint: String?
+    let amount: Int
+    let createdAt: String
+    enum CodingKeys: String, CodingKey { case id, source, amount, peerHint = "peer_hint", createdAt = "created_at" }
+
+    var title: String {
+        switch source {
+        case "welcome": return L10n.text("新用户赠送额度", "Welcome allowance")
+        case "referrer":
+            if let peerHint { return L10n.text("邀请好友 · \(peerHint) 获赠", "Invited friend · \(peerHint)") }
+            return L10n.text("邀请好友获赠", "Friend invitation reward")
+        case "referee":
+            if let peerHint { return L10n.text("接受好友 \(peerHint) 邀请", "Accepted invitation from \(peerHint)") }
+            return L10n.text("接受好友邀请", "Accepted a friend’s invitation")
+        case "operations": return L10n.text("运营赠送", "Promotional allowance")
+        case "purchase": return L10n.text("购买补充额度", "Allowance purchase")
+        default: return L10n.text("赠送额度", "Complimentary allowance")
+        }
+    }
+
+    var date: Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(createdAt))
+        ?? (try? Date.ISO8601FormatStyle().parse(createdAt))
+    }
+}
+
+struct TokenReceiptPage: Decodable, Sendable {
+    let next: String?
+    let results: [TokenReceipt]
+}
+
 struct AccountProductCatalog: Decodable, Sendable {
     struct Price: Decodable, Sendable {
         var storefront: String
@@ -204,6 +244,12 @@ enum AccountAPIError: Error, LocalizedError, Equatable {
             // Only exact local status/code pairs can choose an actionable
             // description. Never display a server message or arbitrary code.
             switch (status, code) {
+            case (400, "invalid_code"):
+                L10n.text("邀请码无效，请核对后再试。", "Check the invitation code and try again.")
+            case (400, "self_referral"):
+                L10n.text("请输入好友的邀请码。", "Enter a friend’s invitation code.")
+            case (409, "already_referred"):
+                L10n.text("你已接受过好友邀请。", "You’ve already accepted an invitation.")
             case (403, "sandbox_proof_already_bound"):
                 L10n.text("测试登录暂时受限。请稍后重试；若仍无法登录，请联系支持。", "Test sign-in is currently restricted. Try again later or contact support if the issue continues.")
             case (403, "sandbox_app_transaction_required"), (403, "sandbox_app_transaction_invalid"):
@@ -271,6 +317,13 @@ actor AccountAPI {
     func user(token: String) async throws -> AccountUser { try await decode("me/", token: token) }
     func wallet(token: String) async throws -> AccountWallet { try await decode("wallet/", token: token) }
     func usage(token: String) async throws -> AccountUsageSummary { try await decode("usage/summary/", token: token) }
+    func referral(token: String) async throws -> AccountReferral { try await decode("referrals/me/", token: token) }
+    func redeemReferral(_ code: String, token: String) async throws -> AccountReferral {
+        try await decode("referrals/redeem/", method: "POST", token: token, body: ["code": code])
+    }
+    func receipts(page: Int, token: String) async throws -> TokenReceiptPage {
+        try await decode("wallet/receipts/", token: token, queryItems: [URLQueryItem(name: "page", value: String(page))])
+    }
     func products(token: String) async throws -> AccountProductCatalog { try await decode("products/", token: token) }
     func verifyApplePurchase(transactionID: String, environment: String?, token: String) async throws -> ApplePurchaseConfirmation {
         var body = ["transaction_id": transactionID]
@@ -293,16 +346,18 @@ actor AccountAPI {
     func deleteUser(token: String) async throws { _ = try await send("me/", method: "DELETE", token: token) }
     private func decode<T: Decodable>(_ path: String, method: String = "GET", token: String? = nil,
                                      body: [String: String]? = nil, requestSession: URLSession? = nil,
-                                     reportConnectivityFailure: Bool = false) async throws -> T {
+                                     reportConnectivityFailure: Bool = false, queryItems: [URLQueryItem] = []) async throws -> T {
         let data = try await send(path, method: method, token: token, body: body, requestSession: requestSession,
-                                  reportConnectivityFailure: reportConnectivityFailure)
+                                  reportConnectivityFailure: reportConnectivityFailure, queryItems: queryItems)
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw AccountAPIError.invalidResponse }
     }
     private func send(_ path: String, method: String, token: String? = nil, body: (any Encodable)? = nil,
                       headers: [String: String] = [:], requestSession: URLSession? = nil,
-                      reportConnectivityFailure: Bool = false) async throws -> Data {
-        var request = URLRequest(url: requestBaseURL.appendingPathComponent(path))
+                      reportConnectivityFailure: Bool = false, queryItems: [URLQueryItem] = []) async throws -> Data {
+        var url = requestBaseURL.appendingPathComponent(path)
+        if !queryItems.isEmpty { url.append(queryItems: queryItems) }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }

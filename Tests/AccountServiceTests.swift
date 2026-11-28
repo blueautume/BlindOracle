@@ -30,6 +30,96 @@ final class AccountServiceTests: XCTestCase {
                                                  apnsEnvironment: "production", language: .english)
         try await api.syncGiftPushInstallation(registration, token: "fixture-access")
     }
+    func testReferralContractsAndPositiveReceiptPage() async throws {
+        let client = api()
+        let receiptID = UUID()
+        AuthURLProtocol.handler = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-access")
+            if url.path.hasSuffix("/referrals/me") || url.path.hasSuffix("/referrals/me/") {
+                XCTAssertEqual(request.httpMethod, "GET")
+                return .init(body: #"{"code":"MY6R8H","inviter_hint":null}"#)
+            }
+            if url.path.contains("/referrals/redeem") {
+                XCTAssertEqual(request.httpMethod, "POST")
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: AuthURLProtocol.body(request)) as? [String: String])
+                XCTAssertEqual(body, ["code": "RY7K2M"])
+                return .init(body: #"{"code":"MY6R8H","inviter_hint":"7K2M"}"#)
+            }
+            XCTAssertTrue(url.path.contains("/wallet/receipts"))
+            XCTAssertEqual(url.query, "page=2")
+            return .init(body: #"{"count":31,"next":null,"previous":"ignored","results":[{"id":"\#(receiptID)","source":"referee","peer_hint":"7K2M","amount":300000,"created_at":"2026-11-29T12:45:55.123456+08:00"}]}"#)
+        }
+        let before = try await client.referral(token: "fixture-access")
+        XCTAssertNil(before.inviterHint)
+        let after = try await client.redeemReferral("RY7K2M", token: "fixture-access")
+        XCTAssertEqual(after, AccountReferral(code: "MY6R8H", inviterHint: "7K2M"))
+        let page = try await client.receipts(page: 2, token: "fixture-access")
+        let row = try XCTUnwrap(page.results.first)
+        XCTAssertNil(page.next)
+        XCTAssertEqual(row.id, receiptID)
+        XCTAssertEqual(row.amount, 300_000)
+        XCTAssertNotNil(row.date)
+        XCTAssertEqual(AppLanguage.$override.withValue(.simplifiedChinese) { row.title }, "接受好友 7K2M 邀请")
+    }
+
+    @MainActor func testUnsupportedReferralsLeaveExistingSessionAndWalletUsable() async throws {
+        let client = api()
+        var saved = try session()
+        saved.appleUserID = nil
+        let sessions = AccountSessionManager(api: client, vault: MemoryAccountVault(saved))
+        let store = try accountStore(api: client, sessions: sessions)
+        let person = String(decoding: try JSONEncoder().encode(saved.user), as: UTF8.self)
+        AuthURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.contains("/referrals/") { return .init(status: 404, body: "") }
+            if path.contains("/wallet") { return .init(body: #"{"available_credits":210}"#) }
+            if path.contains("/usage/summary") { return .init(body: #"{"request_count":0,"input_tokens":0,"output_tokens":0,"total_tokens":0,"unknown_count":0,"confirmed_cost_cny":"0"}"#) }
+            return .init(body: person)
+        }
+        await store.restore()
+        do {
+            _ = try await store.referral(for: saved.user.id)
+            XCTFail("An older deployment has no referral endpoint")
+        } catch let error as AccountAPIError { XCTAssertEqual(error.status, 404) }
+        await store.refreshOverview()
+        XCTAssertTrue(store.canAccessMain)
+        XCTAssertEqual(store.wallet?.availableCredits, 210)
+        do {
+            _ = try await store.redeemReferral("RY7K2M", for: "other-account")
+            XCTFail("A stale sheet must not claim for a different account")
+        } catch let error as AccountAPIError { XCTAssertEqual(error, .staleSession) }
+    }
+    @MainActor func testCreditRefreshWaitsForPreGrantOverview() async throws {
+        let client = api()
+        var saved = try session()
+        saved.appleUserID = nil
+        let sessions = AccountSessionManager(api: client, vault: MemoryAccountVault(saved))
+        let store = try accountStore(api: client, sessions: sessions)
+        let person = String(decoding: try JSONEncoder().encode(saved.user), as: UTF8.self)
+        let firstWalletRead = expectation(description: "Pre-grant read has started")
+        let lock = NSLock()
+        var walletReads = 0
+        AuthURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.contains("/wallet") {
+                let first = lock.withLock { walletReads += 1; return walletReads == 1 }
+                if first {
+                    firstWalletRead.fulfill()
+                    return .init(body: #"{"available_credits":0}"#, delay: 0.25)
+                }
+                return .init(body: #"{"available_credits":300000}"#)
+            }
+            if path.contains("/usage/summary") { return .init(body: #"{"request_count":0,"input_tokens":0,"output_tokens":0,"total_tokens":0,"unknown_count":0,"confirmed_cost_cny":"0"}"#) }
+            return .init(body: person)
+        }
+        await store.restore()
+        let pending = Task { await store.refreshOverview() }
+        await fulfillment(of: [firstWalletRead], timeout: 3)
+        await store.refreshAfterCredit(for: saved.user.id)
+        await pending.value
+        XCTAssertEqual(store.wallet?.availableCredits, 300_000)
+    }
     private func session(expired: Bool = false, id: String = "fixture-user") throws -> AccountSession {
         let response = AccountTokenResponse(accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresIn: expired ? 1 : 3600,
             user: AccountUser(id: id, displayName: "测试账号", email: nil, createdAt: "2026-11-06T00:00:00Z"))

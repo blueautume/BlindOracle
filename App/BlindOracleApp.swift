@@ -215,6 +215,7 @@ private struct ResolvedBlindOracleRoot: View {
     @State private var chatDraft = ""
     @State private var showHistory = false
     @State private var settingsPresented = false
+    @State private var receiptRequest: TokenReceiptRequest?
     @State private var isRestoringChat: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -242,7 +243,8 @@ private struct ResolvedBlindOracleRoot: View {
                     TabView(selection: $store.selectedTab) {
                         ChatView(draft: $chatDraft, showHistory: $showHistory, isRestoringChat: $isRestoringChat)
                             .tabItem { Label(L10n.ui("tab.chat", language: preference.language), systemImage: "bubble.left.and.bubble.right") }.tag(0)
-                        DataLibraryView(settingsPresented: $settingsPresented).tabItem { Label(L10n.ui("tab.data", language: preference.language), systemImage: "books.vertical").accessibilityIdentifier("dataTab") }.tag(1)
+                        DataLibraryView(settingsPresented: $settingsPresented, receiptRequest: $receiptRequest)
+                            .tabItem { Label(L10n.ui("tab.data", language: preference.language), systemImage: "books.vertical").accessibilityIdentifier("dataTab") }.tag(1)
                     }
                     .sheet(isPresented: $settingsPresented) { OracleSettingsView().id(preference.language) }
                 case .restoring: AccountRestoringView()
@@ -291,6 +293,7 @@ private struct ResolvedBlindOracleRoot: View {
         }
         .onChange(of: account.canAccessMain) { _, allowed in
             if !allowed {
+                receiptRequest = nil
                 settingsPresented = false
                 showHistory = false
             }
@@ -302,7 +305,7 @@ private struct ResolvedBlindOracleRoot: View {
         .onChange(of: account.accessState) { _, state in
             if state == .signedOut, context.source != .debugFixture { giftPush.signedOut() }
         }
-        .onChange(of: giftPush.openedAccountID, initial: true) { _, _ in openGiftPushIfReady() }
+        .onChange(of: giftPush.openedReceipt, initial: true) { _, _ in openGiftPushIfReady() }
         .onChange(of: store.selectedTab) { _, tab in
             if tab != 0 { showHistory = false }
         }
@@ -318,6 +321,11 @@ private struct ResolvedBlindOracleRoot: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .accountBalanceChanged).receive(on: RunLoop.main)) { _ in
             if account.canAccessMain { Task { await account.refreshOverview() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .giftReceiptArrived)) { notification in
+            guard let receipt = notification.object as? GiftReceiptNotification,
+                  let userID = account.user?.id, UUID(uuidString: userID) == receipt.accountID else { return }
+            Task { await account.refreshAfterCredit(for: userID) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .accountSessionChanged).receive(on: RunLoop.main)) { _ in
             store.refreshCredential()
@@ -359,10 +367,11 @@ private struct ResolvedBlindOracleRoot: View {
     }
 
     private func openGiftPushIfReady() {
-        guard account.canAccessMain, giftPush.consumeOpen(for: account.user?.id) else { return }
+        guard account.canAccessMain, let receipt = giftPush.consumeOpen(for: account.user?.id) else { return }
         settingsPresented = false
-        store.selectedTab = 0
-        Task { await account.refreshOverview() }
+        showHistory = false
+        store.selectedTab = 1
+        receiptRequest = TokenReceiptRequest(entryID: receipt.entryID)
     }
     private func startPurchaseRecovery() {
         guard context.source != .debugFixture else { return }

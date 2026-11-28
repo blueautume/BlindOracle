@@ -103,6 +103,13 @@ enum LegalDocument {
                 )
             ),
             LegalSection(
+                title: L10n.text("好友邀请与到账记录", "Referrals and credit history"),
+                text: L10n.text(
+                    "你可以主动分享自己的邀请码，或填写好友的邀请码。每个 Apple 身份可接受一次邀请。成功后，双方各获得 300,000 Token 赠额。服务器保存邀请关系和对应的两笔额度流水，并使用 Apple 身份的带密钥摘要防止注销后重复领取。双方可在各自的到账记录中看到对方邀请码的后四位。",
+                    "You can share your referral code or enter a friend's code. Each Apple identity can accept one invitation. Both accounts then receive 300,000 tokens. The server records the referral and both credits, and uses a keyed digest of the Apple identity to prevent repeat claims after account deletion. Each person can see the last four characters of the other person's code in their credit history."
+                )
+            ),
+            LegalSection(
                 title: L10n.text("赠送额度到账通知", "Gifted credit notifications"),
                 text: L10n.text(
                     "开启通知后，服务器将设备的 Apple 推送令牌、安装标识和通知语言与账号关联，通过 Apple 推送服务发送赠送额度到账通知。你可以在 iOS 设置中关闭通知，额度仍会照常到账。",

@@ -34,6 +34,7 @@ enum AccountAccessState: Equatable {
     private var restoring = false
     #if DEBUG
     private var debugUIFixture = false
+    private var fixtureInviter: String?
     #endif
     init(api: AccountAPI = AccountAPI(), sessions: AccountSessionManager = .shared,
          localDataVault: LocalVault = .shared, localDataErasure: (@MainActor () async throws -> Void)? = nil) {
@@ -295,6 +296,74 @@ enum AccountAccessState: Equatable {
             guard generation == expected, canAccessMain else { throw AccountAPIError.staleSession }
             try await api.syncGiftPushInstallation(registration, token: token)
         }
+    }
+    func refreshAfterCredit(for accountID: String) async {
+        // An overview that began before the grant can still return the old balance.
+        if isLoading {
+            for await loading in $isLoading.values where !loading { break }
+        }
+        guard !Task.isCancelled, user?.id == accountID else { return }
+        await refreshOverview()
+    }
+
+    // Bind both attempts and the returned data to the account that opened the sheet.
+    private func requestForAccount<T: Sendable>(_ accountID: String,
+            operation: (AccountAPI, String) async throws -> T) async throws -> T {
+        let expected = generation
+        let context = await sessions.context()
+        func checkAccount() throws {
+            try Task.checkCancellation()
+            guard canAccessMain, generation == expected, user?.id == accountID,
+                  context.session?.user.id == accountID else { throw AccountAPIError.staleSession }
+        }
+        try checkAccount()
+        var token = try await sessions.accessToken(expectedGeneration: context.generation)
+        try checkAccount()
+        let result: T
+        do { result = try await operation(api, token) }
+        catch AccountAPIError.unauthorized {
+            token = try await sessions.refreshAfterRejection(of: token, expectedGeneration: context.generation)
+            try checkAccount()
+            result = try await operation(api, token)
+        }
+        try checkAccount()
+        guard await sessions.sessionGeneration() == context.generation else { throw AccountAPIError.staleSession }
+        return result
+    }
+    func referral(for accountID: String) async throws -> AccountReferral {
+        #if DEBUG
+        if debugUIFixture && accountID == user?.id {
+            return AccountReferral(code: "MY6R8H", inviterHint: fixtureInviter)
+        }
+        #endif
+        return try await requestForAccount(accountID) { api, token in try await api.referral(token: token) }
+    }
+    func redeemReferral(_ code: String, for accountID: String) async throws -> AccountReferral {
+        #if DEBUG
+        if debugUIFixture && accountID == user?.id {
+            guard code == "RY7K2M" else {
+                throw AccountAPIError.server(status: 400, code: code == "MY6R8H" ? "self_referral" : "invalid_code")
+            }
+            fixtureInviter = String(code.suffix(4))
+            return AccountReferral(code: "MY6R8H", inviterHint: fixtureInviter)
+        }
+        #endif
+        return try await requestForAccount(accountID) { api, token in try await api.redeemReferral(code, token: token) }
+    }
+    func receipts(page: Int, for accountID: String) async throws -> TokenReceiptPage {
+        #if DEBUG
+        if debugUIFixture && accountID == user?.id {
+            var entries = [TokenReceipt(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                                        source: "welcome", peerHint: nil, amount: 300_000, createdAt: "2026-10-18T10:21:00Z")]
+            if let fixtureInviter {
+                entries.insert(TokenReceipt(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+                                            source: "referee", peerHint: fixtureInviter, amount: 300_000,
+                                            createdAt: "2026-11-29T15:20:00Z"), at: 0)
+            }
+            return TokenReceiptPage(next: nil, results: entries)
+        }
+        #endif
+        return try await requestForAccount(accountID) { api, token in try await api.receipts(page: page, token: token) }
     }
     func logout() async {
         guard !deletionCleanupRequired else { return }

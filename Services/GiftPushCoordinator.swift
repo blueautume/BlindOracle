@@ -3,6 +3,10 @@ import Combine
 import UIKit
 import UserNotifications
 
+extension Notification.Name {
+    static let giftReceiptArrived = Notification.Name("BlindOracle.giftReceiptArrived")
+}
+
 struct GiftPushRegistration: Encodable {
     let installationID: UUID
     let deviceToken: String?
@@ -25,9 +29,21 @@ struct GiftPushRegistration: Encodable {
     }
 }
 
+struct GiftReceiptNotification: Equatable {
+    let accountID: UUID
+    let entryID: UUID?
+
+    init?(payload: [AnyHashable: Any]) {
+        guard payload["kind"] as? String == "gift_arrival",
+              let account = payload["account_id"] as? String, let id = UUID(uuidString: account) else { return nil }
+        accountID = id
+        entryID = (payload["entry_id"] as? String).flatMap(UUID.init(uuidString:))
+    }
+}
+
 @MainActor
 final class GiftPushCoordinator: NSObject, ObservableObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    @Published private(set) var openedAccountID: UUID?
+    @Published private(set) var openedReceipt: GiftReceiptNotification?
 
     private let center = UNUserNotificationCenter.current()
     private weak var activeAccount: AccountStore?
@@ -137,27 +153,22 @@ final class GiftPushCoordinator: NSObject, ObservableObject, UIApplicationDelega
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        guard acceptsNotifications, let accountID = Self.giftAccountID(from: notification), accountID == activeAccountID,
+        guard acceptsNotifications, let target = GiftReceiptNotification(payload: notification.request.content.userInfo),
+              target.accountID == activeAccountID,
               activeAccount?.canAccessMain == true else { return [] }
-        NotificationCenter.default.post(name: .accountBalanceChanged, object: nil)
+        NotificationCenter.default.post(name: .giftReceiptArrived, object: target)
         return [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-        openedAccountID = Self.giftAccountID(from: response.notification)
+        openedReceipt = GiftReceiptNotification(payload: response.notification.request.content.userInfo)
     }
 
-    func consumeOpen(for accountID: String?) -> Bool {
-        guard let targetID = openedAccountID, let accountID else { return false }
-        openedAccountID = nil
-        return UUID(uuidString: accountID) == targetID
-    }
-
-    private static func giftAccountID(from notification: UNNotification) -> UUID? {
-        let payload = notification.request.content.userInfo
-        guard payload["kind"] as? String == "gift_arrival", let accountID = payload["account_id"] as? String else { return nil }
-        return UUID(uuidString: accountID)
+    func consumeOpen(for accountID: String?) -> GiftReceiptNotification? {
+        guard let target = openedReceipt, let accountID else { return nil }
+        openedReceipt = nil
+        return UUID(uuidString: accountID) == target.accountID ? target : nil
     }
 
     /// A UUID local to this device avoids sharing an installation across restored backups.

@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct DataLibraryView: View {
+    private enum Destination: Hashable {
+        case account, usage, methods
+    }
+
     private struct EditingProfile: Identifiable {
         let profile: OracleProfile
         let creating: Bool
@@ -10,11 +14,12 @@ struct DataLibraryView: View {
     @EnvironmentObject private var store: OracleStore
     @EnvironmentObject private var account: AccountStore
     @Binding var settingsPresented: Bool
+    @Binding var receiptRequest: TokenReceiptRequest?
     @State private var editingProfile: EditingProfile?
-    @State private var accountDetailsPresented = false
+    @State private var path: [Destination] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ZStack {
                 PaperBackground()
                 List {
@@ -30,7 +35,7 @@ struct DataLibraryView: View {
                     }
 
                     Section {
-                        Button { accountDetailsPresented = true } label: { AccountSummaryContent() }
+                        Button { path.append(.account) } label: { AccountSummaryContent() }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("accountEntry")
                         .listRowInsets(EdgeInsets(top: 20, leading: 18, bottom: 20, trailing: 18))
@@ -39,7 +44,7 @@ struct DataLibraryView: View {
                     }
 
                     Section {
-                        NavigationLink { AccountUsageView() } label: {
+                        NavigationLink(value: Destination.usage) {
                             HStack(spacing: 12) {
                                 Image(systemName: "chart.bar")
                                     .font(.system(size: 21, weight: .light))
@@ -118,7 +123,7 @@ struct DataLibraryView: View {
                     }
 
                     Section {
-                        NavigationLink { PluginDirectoryView() } label: {
+                        NavigationLink(value: Destination.methods) {
                             HStack(spacing: 12) {
                                 Image(systemName: "books.vertical")
                                     .font(.system(size: 21, weight: .light))
@@ -160,17 +165,28 @@ struct DataLibraryView: View {
                 }
             }
             .toolbarBackground(InkTheme.paper, for: .navigationBar)
-            .navigationDestination(isPresented: $accountDetailsPresented) { AccountView() }
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .account: AccountView()
+                case .usage: AccountUsageView(receiptRequest: $receiptRequest)
+                case .methods: PluginDirectoryView()
+                }
+            }
+            .onChange(of: receiptRequest?.id, initial: true) { _, _ in openUsageForReceipt() }
             .task {
                 await account.refreshOverview()
             }
             .refreshable { await account.refreshOverview() }
-            .sheet(item: $editingProfile) { editor in
+            .sheet(item: $editingProfile, onDismiss: openUsageForReceipt) { editor in
                 ProfileEditor(profile: editor.profile, creating: editor.creating) { updated in
                     store.saveProfile(updated, creating: editor.creating)
                 }
             }
         }.tint(InkTheme.cinnabar)
+    }
+
+    private func openUsageForReceipt() {
+        if receiptRequest != nil, editingProfile == nil, path != [.usage] { path = [.usage] }
     }
 }
 

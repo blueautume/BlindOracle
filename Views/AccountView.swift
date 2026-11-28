@@ -83,81 +83,157 @@ struct AccountView: View {
     }
 }
 
+struct TokenReceiptRequest: Identifiable, Equatable {
+    let id = UUID()
+    let entryID: UUID?
+}
+
 struct AccountUsageView: View {
     @EnvironmentObject private var account: AccountStore
-    @State private var topUpPresented = false
+    @Binding var receiptRequest: TokenReceiptRequest?
+
+    init(receiptRequest: Binding<TokenReceiptRequest?> = .constant(nil)) {
+        _receiptRequest = receiptRequest
+    }
 
     var body: some View {
         ZStack {
             PaperBackground()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    if account.user != nil {
-                        PaperCard {
-                            VStack(alignment: .leading, spacing: 12) {
-                                AccountAllowanceGauge()
-                                Rectangle().fill(InkTheme.line.opacity(0.6)).frame(height: 0.5)
-                                Button { topUpPresented = true } label: {
-                                    HStack {
-                                        Text(L10n.text("补充额度", "Replenish allowance"))
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(InkTheme.secondary)
-                                    }
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(InkTheme.ink)
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("topUpEntry")
-                            }
-                        }
-                        Button { Task { await account.refreshOverview() } } label: {
-                            HStack(spacing: 8) {
-                                if account.isLoading { ProgressView().controlSize(.small) }
-                                Label(L10n.text("刷新", "Refresh"), systemImage: "arrow.clockwise")
-                            }
-                            .font(.system(size: 13))
-                            .foregroundStyle(InkTheme.secondary)
-                            .frame(minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(account.isLoading || account.isBusy)
-                        .accessibilityIdentifier("refreshAccount")
-                    } else {
-                        NavigationLink { AccountView() } label: {
-                            Text(L10n.text("登录后查看使用情况", "Sign in to view usage"))
-                                .font(.system(size: 16, design: .serif))
-                                .foregroundStyle(InkTheme.ink)
-                                .frame(minHeight: 44)
-                        }
-                    }
-                    if let message = account.message {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(InkTheme.secondary)
-                            .lineSpacing(4)
-                            .accessibilityIdentifier("usageMessage")
-                    }
-                }
-                .padding(22)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
+            if let user = account.user {
+                AuthenticatedAccountUsage(accountID: user.id, receiptRequest: $receiptRequest).id(user.id)
+            } else {
+                NavigationLink(L10n.text("登录后查看使用情况", "Sign in to view usage")) { AccountView() }
             }
-            .refreshable { await account.refreshOverview() }
         }
         .navigationTitle(L10n.text("使用情况", "Usage"))
         .navigationBarTitleDisplayMode(.inline)
         .tint(InkTheme.ink)
-        .task { await account.refreshOverview() }
-        .sheet(isPresented: $topUpPresented) {
-            NavigationStack { AccountTopUpView() }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        }
         .accessibilityIdentifier("accountUsageView")
+    }
+}
+
+private struct AuthenticatedAccountUsage: View {
+    enum Sheet: Identifiable {
+        case purchase, referral, receipts(TokenReceiptRequest)
+        var id: String {
+            switch self {
+            case .purchase: "purchase"
+            case .referral: "referral"
+            case .receipts(let request): request.id.uuidString
+            }
+        }
+    }
+    @EnvironmentObject private var account: AccountStore
+    let accountID: String
+    @Binding var receiptRequest: TokenReceiptRequest?
+    @State private var sheet: Sheet?
+    @State private var queuedReceipt: TokenReceiptRequest?
+    @State private var invitationVisible = false
+    @State private var historyAvailable = true
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .trailing, spacing: 0) {
+                    PaperCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if historyAvailable {
+                                AccountAllowanceGauge()
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { openReceipts() }
+                                    .accessibilityElement(children: .contain)
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityHint(L10n.text("查看 Token记录", "View token history"))
+                                    .accessibilityAction { openReceipts() }
+                            } else {
+                                AccountAllowanceGauge()
+                            }
+                            Rectangle().fill(InkTheme.line.opacity(0.6)).frame(height: 0.5)
+                            Button { sheet = .purchase } label: {
+                                HStack {
+                                    Text(L10n.text("补充额度", "Replenish allowance"))
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(InkTheme.secondary)
+                                }
+                                .font(.system(size: 15)).foregroundStyle(InkTheme.ink)
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).accessibilityIdentifier("topUpEntry")
+                        }
+                    }
+                    if invitationVisible {
+                        Button { sheet = .referral } label: {
+                            Text(L10n.text("邀请赠额", "Invite for allowance"))
+                                .font(.system(size: 13)).foregroundStyle(InkTheme.secondary)
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("referralEntry")
+                    }
+                }
+                if let message = account.message {
+                    Text(message).font(.footnote).foregroundStyle(InkTheme.secondary)
+                        .lineSpacing(4).accessibilityIdentifier("usageMessage")
+                }
+            }
+            .padding(22).frame(maxWidth: 760).frame(maxWidth: .infinity)
+        }
+        .refreshable { await refresh() }
+        .task { await refresh() }
+        .onChange(of: receiptRequest, initial: true) { _, request in
+            guard let request else { return }
+            receiptRequest = nil
+            guard historyAvailable else { return }
+            if sheet != nil || queuedReceipt != nil {
+                queuedReceipt = request
+                sheet = nil
+            } else {
+                sheet = .receipts(request)
+            }
+        }
+        .sheet(item: $sheet, onDismiss: {
+            if let request = queuedReceipt {
+                queuedReceipt = nil
+                if historyAvailable { sheet = .receipts(request) }
+            }
+        }) { item in
+            switch item {
+            case .purchase:
+                NavigationStack { AccountTopUpView() }
+                    .presentationDetents([.large]).presentationDragIndicator(.visible)
+            case .referral:
+                ReferralGiftView(accountID: accountID, onUnavailable: {
+                    invitationVisible = false
+                    sheet = nil
+                })
+            case .receipts(let request):
+                TokenReceiptsView(accountID: accountID, target: request.entryID, onUnavailable: {
+                    historyAvailable = false
+                    sheet = nil
+                })
+            }
+        }
+    }
+
+    private func openReceipts() { sheet = .receipts(TokenReceiptRequest(entryID: nil)) }
+
+    private func refresh() async {
+        async let overview: Void = account.refreshOverview()
+        do {
+            _ = try await account.referral(for: accountID)
+            if !Task.isCancelled {
+                invitationVisible = true
+                historyAvailable = true
+            }
+        } catch {
+            // Absence of the optional endpoint identifies an older service. A
+            // transient failure still allows the user to open the sheet and retry.
+            if !Task.isCancelled {
+                invitationVisible = (error as? AccountAPIError)?.status != 404
+            }
+        }
+        await overview
     }
 }
 
