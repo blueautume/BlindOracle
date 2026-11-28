@@ -11,18 +11,20 @@ final class BlindOracleUITests: XCTestCase {
         XCTAssertEqual(rows.allElementsBoundByIndex.map(\.label), [
             "最近的工作，该进还是该守？", "这段关系，我该如何往前走？", "心里有件事，想听一句建议。",
         ])
-        let portrait = app.images["水墨绘制的瞎子"]
-        XCTAssertTrue(portrait.exists)
-        XCTAssertTrue(app.staticTexts["X I A  Z I"].exists)
         XCTAssertFalse(app.staticTexts["问一事，听一言。"].exists)
         XCTAssertFalse(app.staticTexts["坐吧。把心里那件事，说给我听。"].exists)
         XCTAssertFalse(app.staticTexts["此刻 · 此地 · 此问"].exists)
-        XCTAssertGreaterThanOrEqual(rows.firstMatch.frame.minY - portrait.frame.maxY, 16)
+        checkWelcomeLayout(in: app, questionTop: rows.firstMatch, lastRow: rows.element(boundBy: 2))
 
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "welcome-default-questions"
         capture.lifetime = .keepAlways
         add(capture)
+        app.buttons["historyButton"].tap()
+        let closeHistory = app.buttons["closeHistory"]
+        XCTAssertTrue(closeHistory.waitForExistence(timeout: 5))
+        closeHistory.tap()
+        XCTAssertTrue(closeHistory.waitForNonExistence(timeout: 5))
     }
 
     @MainActor func testWelcomeRefreshDrawsOtherQuestionsWithoutStartingChat() throws {
@@ -48,6 +50,45 @@ final class BlindOracleUITests: XCTestCase {
         XCTAssertEqual(replacement.count, 3)
         XCTAssertTrue(original.isDisjoint(with: replacement))
         XCTAssertTrue(app.textFields["questionInput"].exists)
+        checkWelcomeLayout(in: app, questionTop: refresh, lastRow: rows.element(boundBy: 2))
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "welcome-refresh-questions"
+        capture.lifetime = .keepAlways
+        add(capture)
+        let input = app.textFields["questionInput"]
+        input.tap()
+        input.typeText("My question")
+        XCTAssertEqual(input.value as? String, "My question")
+        XCTAssertTrue(app.buttons["sendQuestion"].isEnabled)
+    }
+
+    @MainActor private func checkWelcomeLayout(in app: XCUIApplication, questionTop: XCUIElement, lastRow: XCUIElement) {
+        let title = app.staticTexts["chatTitle"]
+        let history = app.buttons["historyButton"]
+        let actions = [history, app.buttons["aiDataSharingSettings"], app.buttons["newConversationButton"]]
+        for action in actions {
+            XCTAssertEqual(title.frame.midY, action.frame.midY, accuracy: 3, action.identifier)
+        }
+        if !app.descendants(matching: .any).matching(identifier: "serviceEnvironmentBadge").firstMatch.exists {
+            XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 3)
+        }
+
+        let portrait = app.images["welcomePortrait"].frame
+        let wordmark = app.staticTexts["welcomeWordmark"].frame
+        let transcript = app.scrollViews["chatTranscript"].frame
+        let composer = app.descendants(matching: .any).matching(identifier: "chatComposerPanel").firstMatch.frame
+        let wide = app.frame.width >= 700
+        let expectedArtWidth: CGFloat = wide ? 162.8 : 146.67
+        XCTAssertEqual(portrait.width, expectedArtWidth, accuracy: 1)
+        XCTAssertEqual(portrait.height, portrait.width, accuracy: 1)
+        XCTAssertEqual(portrait.midX, wordmark.midX, accuracy: 2)
+        XCTAssertEqual(wordmark.minY - portrait.maxY, wide ? 20 : 18, accuracy: 2)
+        // On iPhone the scroll view extends behind the native navigation bar.
+        let navigationBar = app.navigationBars.firstMatch
+        let contentTop = navigationBar.exists ? max(transcript.minY, navigationBar.frame.maxY) : transcript.minY
+        XCTAssertEqual((portrait.minY + wordmark.maxY) / 2, (contentTop + questionTop.frame.minY) / 2, accuracy: 4)
+        // The rounded input starts 10 points below the top of the composer panel.
+        XCTAssertEqual(composer.minY + 10 - lastRow.frame.maxY, wide ? 32 : 24, accuracy: 2)
     }
 
     @MainActor func testSettingsExposeNoModelProviderCredentialOrLocalModeControls() {

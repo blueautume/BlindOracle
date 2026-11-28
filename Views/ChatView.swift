@@ -3,6 +3,7 @@ import SwiftUI
 struct ChatView: View {
     @EnvironmentObject private var store: OracleStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var draft: String
     @Binding var showHistory: Bool
     @Binding var isRestoringChat: Bool
@@ -16,166 +17,30 @@ struct ChatView: View {
     @State private var followsLatest = true
     @FocusState private var composing: Bool
 
-
     var body: some View {
         NavigationStack {
             ZStack {
                 PaperBackground()
                 VStack(spacing: 0) {
-                  ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(spacing: 26) {
-                            if store.messages.isEmpty { welcome }
-                            else {
-                                HStack(spacing: 10) {
-                                    OracleMark(size: 30)
-                                    Text(L10n.text("一事一问，慢慢说。 ", "One question at a time. Take your time.")).font(.system(size: 12, design: .serif)).foregroundStyle(InkTheme.secondary)
-                                    Spacer()
-                                }.padding(.top, 8)
-                            }
-                            LazyVStack(spacing: 24) {
-                                ForEach(store.messages.prefix(activityInsertionIndex)) { message in
-                                    messageView(message).id(message.id)
-                                }
-                                if !store.activities.isEmpty {
-                                    OracleProcessingView(activities: store.activities, isBusy: store.isBusy) { expanded in
-                                        inspectingActivities = expanded
-                                    }
-                                    .id(store.activitySessionID)
-                                }
-                                ForEach(store.messages.dropFirst(activityInsertionIndex)) { message in
-                                    messageView(message).id(message.id)
-                                }
-                            }
-                            if let session = store.pendingInteraction, let request = session.currentRequest {
-                                interactionCard(request)
-                            }
-                            if let notice = store.notice {
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "info.circle")
-                                    Text(notice).textSelection(.enabled)
-                                    if store.requiresTopUp {
-                                        Button(L10n.text("补充额度", "Replenish")) { topUpPresented = true }
-                                            .accessibilityIdentifier("chatTopUpEntry")
-                                    }
-                                    Spacer(minLength: 0)
-                                    Button { store.notice = nil } label: { Image(systemName: "xmark") }.accessibilityLabel(L10n.text("收起提示", "Dismiss notice"))
-                                }.font(.system(size: 12)).foregroundStyle(InkTheme.secondary).padding(12)
-                                    .background(InkTheme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            Color.clear.frame(height: 1).id("bottom")
-                                .onGeometryChange(for: Bool?.self) { geometry in
-                                    guard let viewport = geometry.bounds(of: .scrollView), viewport.height > 0 else { return nil }
-                                    let marker = geometry.frame(in: .scrollView)
-                                    return marker.minY >= -1 && marker.maxY <= viewport.height + 1
-                                } action: { bottomIsVisible in
-                                    guard isRestoringChat, let bottomIsVisible else { return }
-                                    if bottomIsVisible {
-                                        isRestoringChat = false
-                                    } else {
-                                        // Position the transcript after layout, while the launch cover is still visible.
-                                        Task { @MainActor in
-                                            guard isRestoringChat else { return }
-                                            proxy.scrollTo("bottom", anchor: .bottom)
-                                        }
-                                    }
-                                }
-                        }.frame(maxWidth: 720).padding(.horizontal, 24).padding(.bottom, 18).frame(maxWidth: .infinity)
-                            .accessibilityHidden(showHistory)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .modifier(TranscriptEdgeEffect())
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded { composing = false })
-                    .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
-                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                        followsLatest = false
-                    })
-                    .accessibilityIdentifier("chatTranscript")
-                    .onAppear {
-                        guard !isRestoringChat else { return }
-                        Task { @MainActor in
-                            await Task.yield()
-                            guard followsLatest, !inspectingActivities,
-                                  selectedReading == nil, !showHistory else { return }
-                            proxy.scrollTo("bottom", anchor: .bottom)
-                        }
-                    }
-                    .onChange(of: store.messages.last?.content) { _, _ in
-                        guard followsLatest, !inspectingActivities, selectedReading == nil, !showHistory else { return }
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                    .onChange(of: store.messages.count) { _, _ in
-                        guard followsLatest, !inspectingActivities, selectedReading == nil, !showHistory else { return }
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                    .onChange(of: store.activities.last?.id) { _, _ in
-                        guard followsLatest, !inspectingActivities, selectedReading == nil, !showHistory else { return }
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                    .onChange(of: store.activitySessionID) { _, _ in inspectingActivities = false }
-                    .onChange(of: store.activeConversationID) { _, _ in
-                        draft = ""; selectedReading = nil; inspectingActivities = false
-                        followsLatest = true
-                        Task { @MainActor in
-                            await Task.yield()
-                            proxy.scrollTo("bottom", anchor: .bottom)
-                        }
-                    }
-                    .onChange(of: store.historyResetID) { _, _ in
-                        draft = ""; selectedReading = nil; inspectingActivities = false
-                        composing = false
-                        followsLatest = true
-                    }
-                  }
-                  .frame(maxWidth: .infinity, maxHeight: .infinity)
-                  .clipped()
-                  composer.accessibilityHidden(showHistory)
+                    if usesWideHeader { wideHeader }
+                    GeometryReader { viewport in transcript(height: viewport.size.height) }
+                        .clipped()
+                    composer.accessibilityHidden(showHistory)
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        composing = false
-                        showHistory = true
-                    } label: { HistoryMenuIcon().foregroundStyle(InkTheme.ink) }
-                    .accessibilityLabel(L10n.text("历史", "History"))
-                    .accessibilityIdentifier("historyButton")
-                    .accessibilityHidden(showHistory)
-                }
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 6) {
-                        Text(L10n.text("瞎子", "BlindOracle"))
-                            .font(.system(size: 20, weight: .medium, design: .serif))
-                            .tracking(AppLanguage.current.isEnglish ? 0.7 : 3)
-                            .foregroundStyle(InkTheme.ink)
-                            .accessibilityIdentifier("chatTitle")
-                        TestEnvironmentBadge()
+                if !usesWideHeader {
+                    ToolbarItem(placement: .topBarLeading) { historyButton }
+                    ToolbarItem(placement: .principal) {
+                        HStack(spacing: 6) { titleText; TestEnvironmentBadge() }
+                            .contentShape(Rectangle()).onTapGesture { composing = false }
+                            .accessibilityHidden(showHistory)
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { composing = false }
-                    .accessibilityHidden(showHistory)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        composing = false
-                        pendingConsentSubmission = false
-                        aiConsentPresented = true
-                    } label: { Image(systemName: "hand.raised").font(.system(size: 16)).foregroundStyle(InkTheme.secondary) }
-                        .accessibilityLabel(L10n.text("AI 数据使用", "AI data use"))
-                        .accessibilityIdentifier("aiDataSharingSettings")
-                        .accessibilityHidden(showHistory)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        composing = false
-                        store.newConversation()
-                    } label: { Image(systemName: "square.and.pencil").font(.system(size: 17)).foregroundStyle(InkTheme.secondary) }
-                        .disabled(store.isBusy || store.messages.isEmpty).accessibilityLabel(L10n.text("开启新对话", "New conversation"))
-                        .accessibilityIdentifier("newConversationButton")
-                        .accessibilityHidden(showHistory)
+                    ToolbarItem(placement: .topBarTrailing) { dataUseButton }
+                    ToolbarItem(placement: .topBarTrailing) { newConversationButton }
                 }
             }
+            .toolbar(usesWideHeader ? .hidden : .visible, for: .navigationBar)
             .toolbarBackground(InkTheme.paper, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: Binding(get: {
@@ -224,22 +89,226 @@ struct ChatView: View {
         .onChange(of: store.selectedTab) { _, _ in composing = false }
     }
 
+    private var usesWideHeader: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
+
+    private var isWelcomeOnly: Bool {
+        store.messages.isEmpty && store.activities.isEmpty && store.pendingInteraction == nil
+            && store.notice == nil && !isRestoringChat
+    }
+
+    private var titleText: some View {
+        Text(L10n.text("瞎子", "BlindOracle"))
+            .font(.system(size: 20, weight: .medium, design: .serif))
+            .tracking(AppLanguage.current.isEnglish ? 0.7 : 3)
+            .foregroundStyle(InkTheme.ink)
+            .accessibilityIdentifier("chatTitle")
+    }
+
+    private var historyButton: some View {
+        Button { composing = false; showHistory = true } label: {
+            HistoryMenuIcon().foregroundStyle(InkTheme.ink)
+                .frame(minWidth: usesWideHeader ? 44 : nil, minHeight: usesWideHeader ? 44 : nil).contentShape(Rectangle())
+        }
+        .accessibilityLabel(L10n.text("历史", "History"))
+        .accessibilityIdentifier("historyButton").accessibilityHidden(showHistory)
+    }
+
+    private var dataUseButton: some View {
+        Button {
+            composing = false
+            pendingConsentSubmission = false
+            aiConsentPresented = true
+        } label: {
+            Image(systemName: "hand.raised").font(.system(size: 16)).foregroundStyle(InkTheme.secondary)
+                .frame(minWidth: usesWideHeader ? 44 : nil, minHeight: usesWideHeader ? 44 : nil).contentShape(Rectangle())
+        }
+        .accessibilityLabel(L10n.text("AI 数据使用", "AI data use"))
+        .accessibilityIdentifier("aiDataSharingSettings").accessibilityHidden(showHistory)
+    }
+
+    private var newConversationButton: some View {
+        Button { composing = false; store.newConversation() } label: {
+            Image(systemName: "square.and.pencil").font(.system(size: 17)).foregroundStyle(InkTheme.secondary)
+                .frame(minWidth: usesWideHeader ? 44 : nil, minHeight: usesWideHeader ? 44 : nil).contentShape(Rectangle())
+        }
+        .disabled(store.isBusy || store.messages.isEmpty)
+        .accessibilityLabel(L10n.text("开启新对话", "New conversation"))
+        .accessibilityIdentifier("newConversationButton").accessibilityHidden(showHistory)
+    }
+
+    private var wideHeader: some View {
+        ZStack {
+            HStack {
+                historyButton.modifier(HeaderGlass(shape: Circle()))
+                Spacer()
+                HStack(spacing: 0) {
+                    dataUseButton
+                    newConversationButton
+                        .opacity(store.isBusy || store.messages.isEmpty ? 0.5 : 1)
+                }
+                .modifier(HeaderGlass(shape: Capsule()))
+            }
+            titleText
+                .overlay(alignment: .trailing) {
+                    TestEnvironmentBadge().alignmentGuide(.trailing) { _ in -6 }
+                }
+                .contentShape(Rectangle()).onTapGesture { composing = false }
+        }
+        .buttonStyle(.plain).padding(.horizontal, 12).frame(height: 56)
+        .accessibilityHidden(showHistory)
+    }
+
+    private func transcript(height: CGFloat) -> some View {
+        ScrollViewReader { proxy in
+          ScrollView {
+              if isWelcomeOnly {
+                  welcome(height: height)
+                      .padding(.horizontal, 24).frame(maxWidth: .infinity)
+              } else {
+                  conversationContent(proxy)
+              }
+          }
+          .scrollDismissesKeyboard(.interactively)
+          .modifier(TranscriptEdgeEffect())
+          .contentShape(Rectangle())
+          .simultaneousGesture(TapGesture().onEnded { composing = false })
+          .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
+              guard !isWelcomeOnly, abs(value.translation.height) > abs(value.translation.width) else { return }
+              followsLatest = false
+          })
+          .accessibilityHidden(showHistory)
+          .accessibilityIdentifier("chatTranscript")
+          .onAppear {
+              guard !isRestoringChat, !isWelcomeOnly else { return }
+              Task { @MainActor in
+                  await Task.yield()
+                  guard !isWelcomeOnly, followsLatest, !inspectingActivities,
+                        selectedReading == nil, !showHistory else { return }
+                  proxy.scrollTo("bottom", anchor: .bottom)
+              }
+          }
+          .onChange(of: store.messages.last?.content) { _, _ in
+              guard !isWelcomeOnly, followsLatest, !inspectingActivities, selectedReading == nil, !showHistory else { return }
+              withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+          }
+          .onChange(of: store.messages.count) { _, _ in
+              guard !isWelcomeOnly, followsLatest, !inspectingActivities, selectedReading == nil, !showHistory else { return }
+              withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
+          }
+          .onChange(of: store.activities.last?.id) { _, _ in
+              guard !isWelcomeOnly, followsLatest, !inspectingActivities, selectedReading == nil, !showHistory else { return }
+              withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+          }
+          .onChange(of: store.activitySessionID) { _, _ in inspectingActivities = false }
+          .onChange(of: store.activeConversationID) { _, _ in
+              draft = ""; selectedReading = nil; inspectingActivities = false
+              followsLatest = true
+              Task { @MainActor in
+                  await Task.yield()
+                  guard !isWelcomeOnly else { return }
+                  proxy.scrollTo("bottom", anchor: .bottom)
+              }
+          }
+          .onChange(of: store.historyResetID) { _, _ in
+              draft = ""; selectedReading = nil; inspectingActivities = false
+              composing = false
+              followsLatest = true
+          }
+        }
+    }
+
+    private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
+        VStack(spacing: 26) {
+            if store.messages.isEmpty { welcome(height: 0) }
+            else {
+                HStack(spacing: 10) {
+                    OracleMark(size: 30)
+                    Text(L10n.text("一事一问，慢慢说。 ", "One question at a time. Take your time.")).font(.system(size: 12, design: .serif)).foregroundStyle(InkTheme.secondary)
+                    Spacer()
+                }.padding(.top, 8)
+            }
+            LazyVStack(spacing: 24) {
+                ForEach(store.messages.prefix(activityInsertionIndex)) { message in
+                    messageView(message).id(message.id)
+                }
+                if !store.activities.isEmpty {
+                    OracleProcessingView(activities: store.activities, isBusy: store.isBusy) { expanded in
+                        inspectingActivities = expanded
+                    }
+                    .id(store.activitySessionID)
+                }
+                ForEach(store.messages.dropFirst(activityInsertionIndex)) { message in
+                    messageView(message).id(message.id)
+                }
+            }
+            if let session = store.pendingInteraction, let request = session.currentRequest {
+                interactionCard(request)
+            }
+            if let notice = store.notice {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle")
+                    Text(notice).textSelection(.enabled)
+                    if store.requiresTopUp {
+                        Button(L10n.text("补充额度", "Replenish")) { topUpPresented = true }
+                            .accessibilityIdentifier("chatTopUpEntry")
+                    }
+                    Spacer(minLength: 0)
+                    Button { store.notice = nil } label: { Image(systemName: "xmark") }.accessibilityLabel(L10n.text("收起提示", "Dismiss notice"))
+                }.font(.system(size: 12)).foregroundStyle(InkTheme.secondary).padding(12)
+                    .background(InkTheme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+            }
+            Color.clear.frame(height: 1).id("bottom")
+                .onGeometryChange(for: Bool?.self) { geometry in
+                    guard let viewport = geometry.bounds(of: .scrollView), viewport.height > 0 else { return nil }
+                    let marker = geometry.frame(in: .scrollView)
+                    return marker.minY >= -1 && marker.maxY <= viewport.height + 1
+                } action: { bottomIsVisible in
+                    guard isRestoringChat, let bottomIsVisible else { return }
+                    if bottomIsVisible {
+                        isRestoringChat = false
+                    } else {
+                        // Position the transcript after layout, while the launch cover is still visible.
+                        Task { @MainActor in
+                            guard isRestoringChat else { return }
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                    }
+                }
+        }.frame(maxWidth: 720).padding(.horizontal, 24).padding(.bottom, 18).frame(maxWidth: .infinity)
+    }
+
     private var activityInsertionIndex: Int {
         guard let messageID = store.activityMessageID,
               let index = store.messages.firstIndex(where: { $0.id == messageID }) else { return store.messages.count }
         return store.messages[index].role == .user ? index + 1 : index
     }
 
-    private var welcome: some View {
-        VStack(spacing: 0) {
-            Text(L10n.text("X I A  Z I", "BLINDORACLE")).font(.system(size: 10, weight: .medium)).tracking(2)
-                .foregroundStyle(InkTheme.secondary.opacity(0.8)).padding(.top, 35)
-            Image("OraclePortrait").resizable().scaledToFit().frame(width: 220, height: 220)
+    private func welcome(height: CGFloat) -> some View {
+        WelcomeLayout(viewportHeight: height, preferredPortrait: usesWideHeader ? 162.8 : 440.0 / 3,
+                      wordmarkGap: usesWideHeader ? 20 : 18) {
+            Image("OraclePortrait").resizable().scaledToFit()
                 .blendMode(.multiply)
-                .mask { RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.68), .init(color: .clear, location: 1)], center: .center, startRadius: 0, endRadius: 120) }
-                .padding(.top, 18).accessibilityLabel(L10n.text("水墨绘制的瞎子", "Ink portrait of the Oracle"))
-            WelcomeQuestions { question in draft = question; submit() }
-        }.frame(maxWidth: 430)
+                .mask {
+                    GeometryReader { space in
+                        RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.68),
+                                               .init(color: .clear, location: 1)],
+                                       center: .center, startRadius: 0, endRadius: space.size.width * 120 / 220)
+                    }
+                }
+                .accessibilityLabel(L10n.text("水墨绘制的瞎子", "Ink portrait of the Oracle"))
+                .accessibilityIdentifier("welcomePortrait")
+            Text(L10n.text("X I A  Z I", "BLINDORACLE"))
+                .font(.system(size: 10, weight: .medium)).tracking(2)
+                .foregroundStyle(InkTheme.secondary.opacity(0.8))
+                .accessibilityIdentifier("welcomeWordmark")
+            // The composer supplies the other 10 points between its outer edge and the input.
+            WelcomeQuestions(bottomPadding: height > 0 ? (usesWideHeader ? 22 : 14) : 0) {
+                question in draft = question; submit()
+            }
+        }
+        .frame(maxWidth: 430)
     }
 
     @ViewBuilder private func messageView(_ message: ChatMessage) -> some View {
@@ -478,6 +547,50 @@ struct ChatView: View {
 
 private struct ReadingReference: Identifiable { let id: UUID }
 
+private struct HeaderGlass<S: Shape>: ViewModifier {
+    var shape: S
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape)
+        }
+    }
+}
+
+private struct WelcomeLayout: Layout {
+    let viewportHeight: CGFloat
+    let preferredPortrait: CGFloat
+    let wordmarkGap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 430
+        let sizes = measure(width: width, subviews: subviews)
+        return CGSize(width: width, height: max(viewportHeight, sizes.group + sizes.questions + 32))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = measure(width: bounds.width, subviews: subviews)
+        let top = bounds.minY + (bounds.height - sizes.questions - sizes.group) / 2
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: top), anchor: .top,
+                          proposal: ProposedViewSize(width: sizes.portrait, height: sizes.portrait))
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: top + sizes.portrait + wordmarkGap),
+                          anchor: .top, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: bounds.midX, y: bounds.maxY), anchor: .bottom,
+                          proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+
+    private func measure(width: CGFloat, subviews: Subviews) -> (portrait: CGFloat, group: CGFloat, questions: CGFloat) {
+        let wordmark = subviews[1].sizeThatFits(.unspecified).height
+        let questions = subviews[2].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        // Allow 16 points of breathing room on both sides of the group before the page starts scrolling.
+        let available = viewportHeight - questions - wordmark - wordmarkGap - 32
+        let portrait = min(width, preferredPortrait, viewportHeight > 0 ? max(96, available) : preferredPortrait)
+        return (portrait, portrait + wordmarkGap + wordmark, questions)
+    }
+}
+
 private struct TranscriptEdgeEffect: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(true, for: .bottom) }
@@ -490,6 +603,7 @@ private struct WelcomeQuestions: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var questions = HomeQuestions()
     @State private var reload = UUID()
+    let bottomPadding: CGFloat
     let choose: (String) -> Void
 
     var body: some View {
@@ -526,7 +640,7 @@ private struct WelcomeQuestions: View {
                 }.padding(.horizontal, 18).background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .padding(.top, questions.canRefresh ? 4 : 28)
+        .padding(.bottom, questions.visible.isEmpty ? 0 : bottomPadding)
         .task(id: Request(user: account.user?.id, reload: reload)) {
             await questions.load(for: account.user?.id, environment: .current) {
                 try await account.homeQuestions()
