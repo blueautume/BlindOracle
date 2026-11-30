@@ -7,6 +7,11 @@ enum ReadingContinuationPolicy {
         (.meihua, "梅花易数|梅花"), (.qimen, "奇门遁甲|奇门"), (.xiaoliuren, "小六壬"),
         (.astrology, "西方占星|占星|星盘"), (.tarot, "塔罗牌|塔罗|塔羅|tarot")
     ]
+    static func mentionsMethod(in text: String) -> Bool {
+        methodNames.contains { EnglishConversation.matches(text, $0.1) }
+            || !EnglishConversation.methods(in: text, positiveOnly: false).isEmpty
+    }
+
     private static let recastPatterns = [
         #"(?:重算(?:一下|一遍|一次)?|重起一卦|重抽(?:(?:一次|一组|三张|一下)牌?|牌|(?=(?:吧|吗|呢|好吗|可以吗|谢谢)?$)))"#,
         #"(?:重新|重来一次|从头)(?:再)?(?:起卦|算卦|算命|推演|占卜|抽(?:(?:一次|一组|三张|一下)牌?|牌|(?=(?:吧|吗|呢|好吗|可以吗|谢谢)?$))|掷卦|(?:投掷|投|掷)(?:一次|六次)?|六掷(?:成卦)?|算(?:一遍|一次|一下|一卦|算)?)"#,

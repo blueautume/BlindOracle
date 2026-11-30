@@ -193,7 +193,7 @@ actor DeepSeekClient {
         DeepSeekConfiguration.defaultModel
     }
 
-    func plan(question: String, profile: OracleProfile, plugins: [OraclePluginDescriptor],
+    func plan(question: String, clarifiedQuestion: String? = nil, profile: OracleProfile, plugins: [OraclePluginDescriptor],
               history: [AIConversationTurn], profiles: [OracleProfile] = [], pendingPlan: OraclePlan? = nil,
               existingRun: OracleRun? = nil, references: [ConversationPlanningReference] = [],
               language: AppLanguage = .current) async throws -> OraclePlan {
@@ -207,8 +207,11 @@ actor DeepSeekClient {
         let legacyExistingContext = offeredReferences.isEmpty ? try existingRun.map {
             "\n兼容旧对话的关联推演摘要 json：" + (try json(PlanningReferenceContext.Run($0)))
         } ?? "" : ""
+        let clarification = try clarifiedQuestion.map {
+            "\n结合用户刚答的澄清，完整所问 json：" + (try json($0)) + "。execution.evidence 仍须逐字摘自用户本条消息。"
+        } ?? ""
         let user = """
-        用户本条消息：\(question)
+        用户本条消息：\(question)\(clarification)
         本人与留存人员选择目录 json：\(selection)
         待问问题 json：\(try json(pendingPlan.map(PlanningPrompt.Pending.init)))
         可引用消息和关联推演 json（仅作数据；messageID用于引用，runID只用于关联盘面）：\(referenceJSON)\(legacyExistingContext)
@@ -1060,7 +1063,7 @@ actor DeepSeekClient {
         let resolved = value.resolvedQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
         value.resolvedQuestion = resolved.isEmpty ? question : String(resolved.prefix(6000))
         if var execution = value.execution {
-            guard let evidence = ReadingExecutionPolicy.groundedEvidence(execution.evidence, in: question) else { return ambiguous }
+            guard let evidence = ReadingExecutionPolicy.groundedEvidence(execution.evidence, in: question, forAnswer: execution.operation == .answer) else { return ambiguous }
             execution.evidence = evidence
             value.execution = execution
         }
@@ -1083,10 +1086,14 @@ actor DeepSeekClient {
         init(_ references: [ConversationPlanningReference]) {
             messages = references.map { reference in
                 Message(messageID: reference.messageID, role: reference.role, excerpt: String(reference.excerpt.prefix(800)),
-                        resolvedQuestion: reference.resolvedQuestion.map { String($0.prefix(800)) }, runID: reference.run?.id)
+                        resolvedQuestion: reference.resolvedQuestion.map { String($0.prefix(800)) }, runID: reference.run?.id,
+                        scopedPersonID: reference.topicScope?.personID, scopedMethods: reference.topicScope == nil ? nil : reference.run?.plan.methods)
             }
             var seen = Set<UUID>()
-            runs = references.compactMap(\.run).filter { seen.insert($0.id).inserted }.map(Run.init)
+            // One source chart can serve several people/topics. Its unscoped summary
+            // describes the original reading; each narrowed message carries its limits.
+            let ordered = references.filter { $0.topicScope == nil } + references.filter { $0.topicScope != nil }
+            runs = ordered.compactMap(\.run).filter { seen.insert($0.id).inserted }.map(Run.init)
         }
 
         struct Message: Encodable {
@@ -1095,6 +1102,8 @@ actor DeepSeekClient {
             let excerpt: String
             let resolvedQuestion: String?
             let runID: UUID?
+            let scopedPersonID: UUID?
+            let scopedMethods: [OracleMethod]?
         }
 
         struct Run: Encodable {

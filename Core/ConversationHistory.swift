@@ -6,6 +6,7 @@ struct ConversationPlanningReference: Sendable {
     let excerpt: String
     let resolvedQuestion: String?
     let run: OracleRun?
+    var topicScope: ConversationTopicScope? = nil
 
     static func candidates(in transcript: [ChatMessage], runs: [OracleRun]) -> [Self] {
         let runsByID = Dictionary(runs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -27,12 +28,16 @@ struct ConversationPlanningReference: Sendable {
             }
             let linked = message.role == .assistant ? message : reply
             if message.role == .user { reply = nil }
-            let run = linked?.deletedRunID == nil ? linked?.runID.flatMap { runsByID[$0] } : nil
+            let run = linked.flatMap { reply -> OracleRun? in
+                guard reply.deletedRunID == nil, let id = reply.runID, let saved = runsByID[id] else { return nil }
+                guard let scope = reply.topicScope else { return saved }
+                return scope.projection(from: saved, question: reply.resolvedQuestion ?? scope.wording)
+            }
             let reference = Self(messageID: message.id, role: message.role,
                                  excerpt: String(message.content.prefix(800)),
                                  resolvedQuestion: (message.resolvedQuestion ?? run?.plan.followUpQuestion ?? run?.input.question
                                                     ?? questionsByReplyID[message.id]).map { String($0.prefix(800)) },
-                                 run: run)
+                                 run: run, topicScope: linked?.topicScope)
             if recent.count < 16 {
                 recent.append(reference)
                 if let run { includedRunIDs.insert(run.id) }
@@ -79,6 +84,7 @@ struct OracleConversation: Codable, Identifiable, Sendable {
     var summary: ConversationSummary
     var pendingPlan: OraclePlan?
     var pendingInteraction: OracleInteractionSession?
+    var pendingTopicClarification: ConversationTopicClarification?
     var analysisAttempt: OracleAnalysisAttempt?
     var quotaTaskID: UUID?
 
@@ -91,17 +97,19 @@ struct OracleConversation: Codable, Identifiable, Sendable {
         return line.isEmpty ? L10n.text("新的对话", "New Conversation") : String(line.prefix(40))
     }
 
-    var isEmpty: Bool { messages.isEmpty && summary.text.isEmpty && pendingPlan == nil && pendingInteraction == nil }
+    var isEmpty: Bool { messages.isEmpty && summary.text.isEmpty && pendingPlan == nil && pendingInteraction == nil && pendingTopicClarification == nil }
 
     init(id: UUID = UUID(), messages: [ChatMessage] = [],
          summary: ConversationSummary = ConversationSummary(), pendingPlan: OraclePlan? = nil,
          pendingInteraction: OracleInteractionSession? = nil,
-         createdAt: Date? = nil, fallbackDate: Date = Date(), analysisAttempt: OracleAnalysisAttempt? = nil, quotaTaskID: UUID? = nil) {
+         createdAt: Date? = nil, fallbackDate: Date = Date(), analysisAttempt: OracleAnalysisAttempt? = nil, quotaTaskID: UUID? = nil,
+         pendingTopicClarification: ConversationTopicClarification? = nil) {
         self.id = id
         self.messages = messages
         self.summary = summary
         self.pendingPlan = pendingPlan
         self.pendingInteraction = pendingInteraction
+        self.pendingTopicClarification = pendingTopicClarification
         self.analysisAttempt = analysisAttempt
         self.quotaTaskID = quotaTaskID
         self.createdAt = createdAt ?? messages.map(\.date).min() ?? pendingPlan?.createdAt ?? fallbackDate

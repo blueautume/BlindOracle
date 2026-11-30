@@ -12,13 +12,18 @@ struct ReadingExecutionIntent: Codable, Sendable {
 /// Topic relation selects the context. This policy separately selects the work
 /// to perform, before a reply action can discard methods or reuse a saved cast.
 enum ReadingExecutionPolicy {
-    /// Match a continuous source span, allowing only typographic apostrophes
-    /// to change shape. Return the original text so later authorization still
-    /// validates verbatim evidence, including every word and negation.
-    static func groundedEvidence(_ evidence: String, in question: String) -> String? {
+    /// Return a continuous span of the original message. Normalize apostrophe
+    /// shapes and allow an extra terminal question mark only for ordinary answers.
+    static func groundedEvidence(_ evidence: String, in question: String, forAnswer: Bool = false) -> String? {
         guard !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               evidence.count <= 1000 else { return nil }
         if question.contains(evidence) { return evidence }
+        // A planner can punctuate an unpunctuated conversational question.
+        // Only tolerate that on answers, and only for the entire original text.
+        if forAnswer, let last = evidence.last, last == "?" || last == "？",
+           evidence.dropLast() == question, !question.isEmpty,
+           !isExplicitCalculationCommand(question),
+           ReadingContinuationPolicy.requestedCalculationMethods(in: question).isEmpty { return question }
         func apostrophes(_ text: String) -> String {
             String(text.map { $0 == "’" || $0 == "‘" ? Character("'") : $0 })
         }

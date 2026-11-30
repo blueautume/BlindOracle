@@ -3,10 +3,17 @@ import SwiftUI
 /// A reply's reference sheet is bound to that reply's run, never the latest run.
 struct ReadingResultsSheet: View {
     let runID: UUID
+    var messageID: UUID? = nil
     @EnvironmentObject private var store: OracleStore
     @Environment(\.dismiss) private var dismiss
 
-    private var run: OracleRun? { store.runs.first { $0.id == runID } }
+    private var run: OracleRun? {
+        if let messageID {
+            guard let message = store.messages.first(where: { $0.id == messageID && $0.runID == runID }) else { return nil }
+            return store.reading(for: message)
+        }
+        return store.runs.first { $0.id == runID }
+    }
 
     var body: some View {
         NavigationStack {

@@ -297,6 +297,7 @@ struct OraclePlan: Codable, Sendable {
     var liuyaoCastingMode: LiuyaoCastingMode? = nil
     /// A pending supplement refers to a saved reading, never to a new random cast.
     var baseRunID: UUID? = nil
+    var sourceTopicScope: ConversationTopicScope? = nil
     var followUpQuestion: String? = nil
     var tarotClarification: TarotClarificationSuggestion? = nil
     var understanding: ConversationUnderstanding? = nil
@@ -318,6 +319,10 @@ struct ChatMessage: Codable, Identifiable, Sendable {
     /// The question the planner understood. The transcript still displays content.
     var resolvedQuestion: String? = nil
     var referenceMessageID: UUID? = nil
+    var topicScope: ConversationTopicScope? = nil
+    /// Preserve the user's short selection in the bubble and its resolved request on retries.
+    var clarifiedQuestion: String? = nil
+    var startsIndependentTopic: Bool? = nil
     /// A proposed correction belongs to the local form. Later AI requests use
     /// the confirmed profile snapshot through their normal inputs.
     var localProfileCorrection: Bool? = nil

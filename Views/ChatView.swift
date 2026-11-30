@@ -83,7 +83,7 @@ struct ChatView: View {
                 })
             }
             .sheet(item: $selectedReading) { reference in
-                ReadingResultsSheet(runID: reference.id)
+                ReadingResultsSheet(runID: reference.id, messageID: reference.messageID)
             }
         }
         .onChange(of: store.selectedTab) { _, _ in composing = false }
@@ -362,7 +362,7 @@ struct ChatView: View {
                             .accessibilityIdentifier("archivedConflictDetails-\(message.id.uuidString)")
                     }
                     HStack(spacing: 18) {
-                        Button { selectedReading = ReadingReference(id: runID) } label: { Label(L10n.text("翻看数据", "View reading"), systemImage: "books.vertical") }
+                        Button { selectedReading = ReadingReference(id: runID, messageID: message.id) } label: { Label(L10n.text("翻看数据", "View reading"), systemImage: "books.vertical") }
                             .accessibilityIdentifier("readingData-\(message.id.uuidString)")
                         if !store.isBusy {
                             if let run = store.runs.first(where: { $0.id == runID }), run.synthesis == nil {
@@ -545,7 +545,7 @@ struct ChatView: View {
     }
 }
 
-private struct ReadingReference: Identifiable { let id: UUID }
+private struct ReadingReference: Identifiable { let id: UUID; let messageID: UUID }
 
 private struct HeaderGlass<S: Shape>: ViewModifier {
     var shape: S

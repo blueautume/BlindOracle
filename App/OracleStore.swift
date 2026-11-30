@@ -71,6 +71,7 @@ struct CastingLocationDraft: Equatable, Sendable {
     @Published var activities: [OracleActivity] = []
     @Published var activitySessionID = UUID()
     @Published var activityMessageID: UUID?
+    @Published private(set) var pendingTopicClarification: ConversationTopicClarification?
     @Published var pendingPlan: OraclePlan?
     @Published var showIntake = false
     @Published private(set) var intakeSessionID = UUID()
@@ -110,13 +111,18 @@ struct CastingLocationDraft: Equatable, Sendable {
     var profile: OracleProfile { profiles.first(where: { $0.id == selfProfileID }) ?? OracleProfile() }
     var latestRun: OracleRun? {
         guard let reference = messages.last(where: { $0.runID != nil || $0.deletedRunID != nil }),
-              reference.deletedRunID == nil, let id = reference.runID else { return nil }
-        return runs.first { $0.id == id }
+              reference.deletedRunID == nil else { return nil }
+        return reading(for: reference)
     }
     private var activeReplyRun: OracleRun? {
         guard let reply = messages.last(where: \.isConversationTurn), reply.role == .assistant,
-              reply.deletedRunID == nil, let runID = reply.runID else { return nil }
-        return runs.first { $0.id == runID }
+              reply.deletedRunID == nil else { return nil }
+        return reading(for: reply)
+    }
+    func reading(for message: ChatMessage) -> OracleRun? {
+        guard message.deletedRunID == nil, let id = message.runID, let saved = runs.first(where: { $0.id == id }) else { return nil }
+        guard let scope = message.topicScope else { return saved }
+        return scope.projection(from: saved, question: message.resolvedQuestion ?? scope.wording)
     }
     var pendingIntakeMessageID: UUID? { pendingPlan == nil ? nil : messages.last(where: { $0.kind == .intake && $0.runID == nil })?.id }
     // Deterministic test doubles are compiled out of the distributed app.
@@ -164,6 +170,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         summary = active?.summary ?? ConversationSummary()
         pendingPlan = active?.pendingPlan
         pendingInteraction = active?.pendingInteraction
+        pendingTopicClarification = active?.pendingTopicClarification
         analysisAttempt = active?.analysisAttempt
         quotaTaskID = active?.quotaTaskID ?? active?.pendingPlan?.quotaTaskID ?? active?.pendingInteraction?.plan.quotaTaskID
         phase = waitingPhase
@@ -287,6 +294,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         }
         runs.removeAll { $0.id == id }
         if analysisAttempt?.runID == id { analysisAttempt = nil }
+        if pendingTopicClarification?.sourceRunID == id { pendingTopicClarification = nil }
         _ = discardMissingSupplement()
         func detach(_ transcript: inout [ChatMessage]) {
             for index in transcript.indices where transcript[index].runID == id {
@@ -296,6 +304,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         detach(&messages)
         for index in conversations.indices {
             detach(&conversations[index].messages)
+            if conversations[index].pendingTopicClarification?.sourceRunID == id { conversations[index].pendingTopicClarification = nil }
             if conversations[index].analysisAttempt?.runID == id { conversations[index].analysisAttempt = nil }
             let dependedOnDeletedRun = conversations[index].pendingPlan?.baseRunID == id || conversations[index].pendingInteraction?.plan.baseRunID == id
             if conversations[index].pendingPlan?.baseRunID == id { conversations[index].pendingPlan = nil }
@@ -431,7 +440,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         cancelConversationTask()
         captureCurrentConversation()
         if !messages.isEmpty || pendingPlan != nil || pendingInteraction != nil || !summary.text.isEmpty { activeConversationID = UUID() }
-        messages = []; summary = ConversationSummary(); pendingPlan = nil; pendingInteraction = nil; analysisAttempt = nil; quotaTaskID = nil
+        messages = []; summary = ConversationSummary(); pendingPlan = nil; pendingInteraction = nil; pendingTopicClarification = nil; analysisAttempt = nil; quotaTaskID = nil
         clearConversationPresentation()
         persist()
     }
@@ -442,6 +451,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         activeConversationID = target.id
         messages = target.messages; summary = target.summary; pendingPlan = target.pendingPlan
         pendingInteraction = target.pendingInteraction
+        pendingTopicClarification = target.pendingTopicClarification
         analysisAttempt = target.analysisAttempt
         quotaTaskID = target.quotaTaskID ?? target.pendingPlan?.quotaTaskID ?? target.pendingInteraction?.plan.quotaTaskID
         recoverCommittedClarification()
@@ -462,7 +472,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             cancelConversationTask()
             conversations.removeAll { $0.id == id }
             activeConversationID = UUID()
-            messages = []; summary = ConversationSummary(); pendingPlan = nil; pendingInteraction = nil; analysisAttempt = nil; quotaTaskID = nil
+            messages = []; summary = ConversationSummary(); pendingPlan = nil; pendingInteraction = nil; pendingTopicClarification = nil; analysisAttempt = nil; quotaTaskID = nil
             clearConversationPresentation()
         } else { conversations.removeAll { $0.id == id } }
         persist()
@@ -473,7 +483,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         for index in runs.indices where runs[index].completedAt == nil { runs[index].plan.quotaTaskID = nil }
         if !usesTestAgent { Task { try? await AIQuotaTaskService.shared.eraseConversation(nil) } }
         conversations = []; messages = []; summary = ConversationSummary()
-        pendingPlan = nil; pendingInteraction = nil; analysisAttempt = nil; quotaTaskID = nil
+        pendingPlan = nil; pendingInteraction = nil; pendingTopicClarification = nil; analysisAttempt = nil; quotaTaskID = nil
         activeConversationID = UUID()
         clearConversationPresentation()
         historyResetID = UUID()
@@ -489,7 +499,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         task?.cancel(); task = nil; operationID = nil
         profiles = []; selfProfileID = nil; runs = []
         conversations = []; messages = []; summary = ConversationSummary()
-        pendingPlan = nil; pendingInteraction = nil; analysisAttempt = nil; quotaTaskID = nil
+        pendingPlan = nil; pendingInteraction = nil; pendingTopicClarification = nil; analysisAttempt = nil; quotaTaskID = nil
         quotaEndIntents = [:]; activeConversationID = UUID()
         clearConversationPresentation(); phase = .idle
         requiresTopUp = false; hasCredential = false; credentialIssue = nil; selectedTab = 0
@@ -507,7 +517,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         if let id = quotaTaskID ?? pendingPlan?.quotaTaskID ?? pendingInteraction?.plan.quotaTaskID { quotaEndIntents[id.uuidString.lowercased()] = "cancelled" }
         quotaTaskID = nil
         task?.cancel(); task = nil; operationID = nil
-        pendingPlan = nil; pendingInteraction = nil; analysisAttempt = nil
+        pendingPlan = nil; pendingInteraction = nil; pendingTopicClarification = nil; analysisAttempt = nil
         showIntake = false; showInteraction = false; intakeError = nil; notice = nil
         intakeSessionID = UUID()
         finishActivity(status: .cancelled)
@@ -522,7 +532,8 @@ struct CastingLocationDraft: Equatable, Sendable {
         let previous = conversations.first { $0.id == activeConversationID }
         let snapshot = OracleConversation(id: activeConversationID, messages: messages, summary: summary,
                                           pendingPlan: pendingPlan, pendingInteraction: pendingInteraction,
-                                          createdAt: previous?.createdAt, analysisAttempt: analysisAttempt, quotaTaskID: quotaTaskID)
+                                          createdAt: previous?.createdAt, analysisAttempt: analysisAttempt, quotaTaskID: quotaTaskID,
+                                          pendingTopicClarification: pendingTopicClarification)
         conversations.removeAll { $0.id == activeConversationID }
         if !snapshot.isEmpty { conversations.append(snapshot) }
         conversations = ConversationHistory.ordered(conversations)
@@ -539,8 +550,8 @@ struct CastingLocationDraft: Equatable, Sendable {
     }
 
     @discardableResult private func discardMissingSupplement() -> Bool {
-        let dependencies = [pendingPlan?.baseRunID, pendingInteraction?.plan.baseRunID].compactMap { $0 }
-        guard dependencies.contains(where: { id in !runs.contains { $0.id == id } }) else { return false }
+        let dependencies = [pendingPlan, pendingInteraction?.plan].compactMap { $0 }
+        guard dependencies.contains(where: { $0.baseRunID != nil && sourceReading(for: $0) == nil }) else { return false }
         task?.cancel(); task = nil; operationID = nil
         pendingPlan = nil; pendingInteraction = nil; showIntake = false; showInteraction = false
         intakeSessionID = UUID(); intakeError = nil; phase = .idle
@@ -706,7 +717,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         // A new question must acquire its own current place. A saved person's
         // old location is not evidence of where this casting takes place.
         // Supplements keep the original casting snapshot and physical instant.
-        let source = plan.baseRunID.flatMap { id in runs.first(where: { $0.id == id })?.input.profile } ?? OracleProfile(id: intakeSessionID)
+        let source = sourceReading(for: plan)?.input.profile ?? OracleProfile(id: intakeSessionID)
         return CastingLocationDraft(profile: source).profile
     }
 
@@ -838,8 +849,14 @@ struct CastingLocationDraft: Equatable, Sendable {
         return notes.filter { seen.insert($0).inserted }
     }
 
+    private func sourceReading(for plan: OraclePlan) -> OracleRun? {
+        guard let id = plan.baseRunID, let source = runs.first(where: { $0.id == id }) else { return nil }
+        guard let scope = plan.sourceTopicScope else { return source }
+        return scope.projection(from: source, question: plan.question)
+    }
+
     private func reusableResults(input: OracleInput, plan: OraclePlan) -> [OracleResult] {
-        guard let id = plan.baseRunID, let base = runs.first(where: { $0.id == id }) else { return [] }
+        guard let base = sourceReading(for: plan) else { return [] }
         return ReadingContinuationPolicy.reusableResults(from: base, for: input, methods: plan.methods).filter {
             registry.plugin($0.method)?.descriptor.version == $0.version
         }.filter { result in
@@ -1191,7 +1208,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         activityMessageID = message.id; analysisAttempt = .planning(questionID: message.id)
         phase = .planning
         let operation = UUID(); operationID = operation; persist()
-        let base = pendingInteraction?.plan.baseRunID.flatMap { id in runs.first { $0.id == id } }
+        let base = pendingInteraction.flatMap { sourceReading(for: $0.plan) }
         let history = ContextCompressor.history(messages: Array(messages.prefix { $0.id != message.id }), summary: summary)
         task = Task { [weak self] in
             await self?.answerFollowUp(message.content, history: history, operation: operation, run: base)
@@ -1214,6 +1231,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             }
             return
         }
+        if consumeTopicClarification(text) { return }
         let bareTopicSwitch = EnglishConversation.isBareTopicSwitch(text) || text.range(of: #"^(?:先|我们|咱们)?(?:换(?:个|一个)?(?:新)?(?:问题|话题)|聊点别的|问点别的)(?:吧|好吗)?[。！!？?]*$"#, options: .regularExpression) != nil
         if bareTopicSwitch {
             let hadDraft = pendingInteraction != nil || pendingPlan != nil
@@ -1428,9 +1446,9 @@ struct CastingLocationDraft: Equatable, Sendable {
         if !isPlanningRetry {
             let parent = pendingPlan?.quotaTaskID ?? pendingInteraction?.plan.quotaTaskID
             if let parent { quotaTaskID = parent }
-            else if activities.last?.status != .waiting || quotaTaskID == nil { quotaTaskID = UUID() }
+            else if quotaTaskID == nil || (activities.last?.status != .waiting && message.clarifiedQuestion == nil) { quotaTaskID = UUID() }
         }
-        let text = message.content
+        let text = message.clarifiedQuestion ?? message.content
         let questionID = message.id
         beginActivitySession(); notice = nil
         activityMessageID = questionID
@@ -1440,19 +1458,22 @@ struct CastingLocationDraft: Equatable, Sendable {
         let replyLanguage = EnglishConversation.replyLanguage(in: text) ?? AppLanguage.current
         task = Task { [weak self] in
             guard let self else { return }
-            if !isPlanningRetry { await prepareContext(operation: id, language: replyLanguage) }
+            if !isPlanningRetry, message.startsIndependentTopic != true { await prepareContext(operation: id, language: replyLanguage) }
             guard operationID == id, !Task.isCancelled else { return }
-            let transcript = Array(messages.prefix { $0.id != questionID })
-            let history = ContextCompressor.history(messages: transcript, summary: summary, language: replyLanguage)
+            let isolated = message.startsIndependentTopic == true
+            let transcript = isolated ? [] : Array(messages.prefix { $0.id != questionID })
+            let history = isolated ? [] : ContextCompressor.history(messages: transcript, summary: summary, language: replyLanguage)
             let previousPlan = pendingPlan
             let usesAI = !usesTestAgent
             let references = usesAI ? ConversationPlanningReference.candidates(in: transcript, runs: runs) : []
+            if previousPlan == nil, pendingInteraction == nil,
+               await routeTopicFollowUp(message, transcript: transcript, operation: id, language: replyLanguage) { return }
             if previousPlan == nil, let (focused, resolved) = singleOtherParticipantFocus(text, references: references, transcript: transcript) {
                 if let index = messages.firstIndex(where: { $0.id == questionID }) { messages[index].resolvedQuestion = resolved }
                 await answerFollowUp(text, history: history, operation: id, run: focused, resolvedQuestion: resolved)
                 return
             }
-            let currentRun = previousPlan == nil ? (usesAI ? references.first?.run : latestRun) : nil
+            let currentRun = previousPlan == nil && !isolated ? (usesAI ? references.first?.run : latestRun) : nil
             let target = ReadingContinuationPolicy.participantIntent(in: text, profiles: profiles)
             let scope = ReadingContinuationPolicy.scopeChange(question: text, run: currentRun, profiles: profiles, selfProfileID: selfProfileID)
             var base = scope == .none ? currentRun : nil
@@ -1519,7 +1540,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             if usesAI {
                 do {
                     plan = try await AIQuotaTaskScope.$stage.withValue(quotaStage("plan:" + questionID.uuidString.lowercased())) {
-                        try await self.client.plan(question: text, profile: self.profile, plugins: self.registry.descriptors, history: history, profiles: self.profiles, pendingPlan: keepsPendingScope ? self.pendingPlan : nil, existingRun: base, references: references, language: replyLanguage)
+                        try await self.client.plan(question: message.content, clarifiedQuestion: message.clarifiedQuestion, profile: self.profile, plugins: self.registry.descriptors, history: history, profiles: self.profiles, pendingPlan: keepsPendingScope ? self.pendingPlan : nil, existingRun: base, references: references, language: replyLanguage)
                     }
                 }
                 catch {
@@ -1535,21 +1556,22 @@ struct CastingLocationDraft: Equatable, Sendable {
             let sameQuestionReference = isSameQuestionMethodSelection(text) || text.range(of: #"刚才|同一件|同一事|这件|那件|原问题|原来的问题|same (?:question|topic)|earlier (?:question|topic)"#, options: [.regularExpression, .caseInsensitive]) != nil
             let effectiveQuestion = resolveConversationUnderstanding(in: &plan, references: references, rawQuestion: text,
                                                                      base: &base, pending: previousPlan)
+            let sourceReference = plan.understanding?.referenceMessageID.flatMap { id in references.first { $0.messageID == id } }
+                ?? (plan.understanding == nil ? references.first : nil)
+            if sourceReference?.run?.id == base?.id { plan.sourceTopicScope = sourceReference?.topicScope }
             if let effectiveQuestion, let index = messages.firstIndex(where: { $0.id == questionID }) {
                 messages[index].resolvedQuestion = effectiveQuestion
                 messages[index].referenceMessageID = plan.understanding?.referenceMessageID
             }
             if let executionAction = ReadingExecutionPolicy.validatedAction(understanding: plan.understanding,
-                rawQuestion: text, proposedAction: plan.action ?? "clarify", hasRelatedRun: base != nil) {
+                rawQuestion: message.content, proposedAction: plan.action ?? "clarify", hasRelatedRun: base != nil) {
                 // The validated reference chooses context; the execution intent
                 // chooses work. No later legacy shortcut may turn an intake
                 // back into an explanation or upgrade an answer into a cast.
                 let executionReference = plan.understanding?.referenceMessageID.flatMap { referenceID in
                     references.first(where: { $0.messageID == referenceID })
                 }
-                let referencedRun = executionReference?.run.flatMap { referenced in
-                    self.runs.first(where: { $0.id == referenced.id })
-                }
+                let referencedRun = executionReference?.run
                 switch executionAction {
                 case "reply":
                     if let parent = pendingPlan?.quotaTaskID, parent == quotaTaskID {
@@ -1794,10 +1816,8 @@ struct CastingLocationDraft: Equatable, Sendable {
                                      tarotOffer: plan.tarotClarification, resolvedQuestion: effectiveQuestion); return
             }
             if plan.action == "clarify" {
-                messages.append(ChatMessage(role: .assistant, content: plan.note.isEmpty ? L10n.text("你最想问的是哪一件具体的事？", "What specific question is on your mind?") : plan.note))
-                activityMessageID = messages.last?.id
-                progress(L10n.text("等待你补充确认所问事项", "Waiting for you to clarify the question"), state: .waiting)
-                finishOperation(); return
+                clarifyReadingExecution(plan.note)
+                return
             }
             guard !plan.methods.isEmpty else {
                 clarifyReadingExecution(L10n.text("你这次最想判断的是哪件事？", "What specific situation would you like to look at?"))
@@ -1840,8 +1860,8 @@ struct CastingLocationDraft: Equatable, Sendable {
         base = nil
         plan.baseRunID = nil
         if understanding.relation == .continuation || understanding.relation == .changedConditions,
-           let saved = reference?.run,
-           let current = runs.first(where: { $0.id == saved.id }),
+           let current = reference?.run,
+           runs.contains(where: { $0.id == current.id }),
            current.results.contains(where: { $0.status == .complete || $0.status == .partial }) {
             let participantIDs = Set(current.input.readingParticipants.map(\.id))
             let proposedIDs = Set(plan.participantIDs ?? [])
@@ -1891,8 +1911,204 @@ struct CastingLocationDraft: Equatable, Sendable {
         return question.isEmpty ? nil : question
     }
 
+    /// Consume a reply to the question we actually asked before routing ordinary chat.
+    private func consumeTopicClarification(_ text: String) -> Bool {
+        guard let pending = pendingTopicClarification ?? legacyTopicClarification() else { return false }
+        let language = EnglishConversation.replyLanguage(in: text) ?? AppLanguage.current
+        let anchor = pending.sourceRunID.flatMap { id in runs.first { $0.id == id } }
+        let resolution = pending.resolve(text, language: language, selfProfileID: selfProfileID, people: anchor?.input.readingParticipants ?? [])
+        pendingTopicClarification = nil
+        finishActivity()
+        var message = ChatMessage(role: .user, content: text)
+        switch resolution {
+        case .ordinaryMessage:
+            // Preserve normal handling for cancellations, profile changes and complete new questions.
+            finishOperation()
+            return false
+        case .askForNewQuestion:
+            messages.append(message)
+            presentTopicClarification(.init(originMessageID: pending.originMessageID, kind: .awaitingNewQuestion,
+                                             originalQuestion: pending.originalQuestion, sourceRunID: pending.sourceRunID,
+                                             personID: pending.personID), language: language)
+            return true
+        case .showChoices(let choices):
+            messages.append(message)
+            var next = pending
+            next.didShowChoices = true
+            presentTopicClarification(next, note: choices, language: language)
+            return true
+        case .finish(let reply):
+            messages.append(message)
+            messages.append(ChatMessage(role: .assistant, content: reply))
+            finishOperation()
+            return true
+        case .newQuestion(let question):
+            message.startsIndependentTopic = true
+            message.clarifiedQuestion = question
+            if case .confirmNewTopic(let label) = pending.kind, question == label,
+               let topic = ConversationTopicFollowUp.match(label) {
+                messages.append(message)
+                openIndependentOverview(topic, question: pending.originalQuestion, person: anchor?.input.readingParticipants.first { $0.id == pending.personID },
+                                        language: language)
+                return true
+            }
+        case let .person(person, topic):
+            message.clarifiedQuestion = L10n.text("接着「\(pending.originalQuestion)」，我问的是\(person.label)的\(topic)。",
+                                                 "Following up on “\(pending.originalQuestion)”, I mean \(topic) for \(person.label).", language: language)
+            if let anchor { message.topicScope = .init(wording: topic, sourceRunID: anchor.id, personID: person.id, selfProfileID: selfProfileID) }
+        case .redirectTopic(let wording):
+            message.clarifiedQuestion = wording
+            if let anchor {
+                let selected = ConversationTopicFollowUp.selection(for: wording, in: anchor, selfProfileID: selfProfileID,
+                                                                  previousPersonID: pending.personID)
+                message.topicScope = .init(wording: wording, sourceRunID: anchor.id, personID: selected?.id, selfProfileID: selfProfileID)
+            }
+        case .supplement(let question):
+            message.clarifiedQuestion = question
+        case .continueTopic(let topic):
+            message.clarifiedQuestion = pending.continuedQuestion(for: topic, language: language)
+            if let anchor, ConversationTopicFollowUp.match(topic, people: anchor.input.readingParticipants) != nil {
+                message.topicScope = .init(wording: topic, sourceRunID: anchor.id, personID: pending.personID, selfProfileID: selfProfileID)
+            }
+        }
+        messages.append(message)
+        // planQuestion can resume this same unanswered turn after an interruption.
+        planQuestion(message)
+        return true
+    }
+
+    /// Previous releases saved these questions as plain text. Recover only their exact topic prompt.
+    private func legacyTopicClarification() -> ConversationTopicClarification? {
+        let prompts = ["你想接着问的是哪件事，还是换个新问题？", "Which earlier topic did you mean, or is this a new question?"]
+        guard pendingPlan == nil, pendingInteraction == nil, messages.last?.role == .assistant else { return nil }
+        // Walk only consecutive copies of the legacy prompt. The first one
+        // follows the actual unresolved question and its source reading.
+        var end = messages.endIndex
+        var origin: Int?
+        while end >= 2, prompts.contains(messages[end - 1].content), messages[end - 1].role == .assistant,
+              messages[end - 2].role == .user {
+            origin = end - 2
+            end -= 2
+        }
+        guard let origin else { return nil }
+        let original = messages[origin]
+        let anchor = ConversationTopicFollowUp.context(in: Array(messages[..<origin]), runs: runs)
+        return .init(originMessageID: original.id, kind: .identifyTopic,
+                     originalQuestion: original.content, sourceRunID: anchor?.id)
+    }
+
+    private func routeTopicFollowUp(_ message: ChatMessage, transcript: [ChatMessage],
+                                    operation: UUID, language: AppLanguage) async -> Bool {
+        let savedScope = message.topicScope
+        let anchor: OracleRun?
+        if let savedScope { anchor = runs.first { $0.id == savedScope.sourceRunID } }
+        else { anchor = ConversationTopicFollowUp.context(in: transcript, runs: runs) }
+        guard let anchor else { return false }
+        let people = ConversationTopicFollowUp.candidates(in: anchor)
+        let wording = savedScope?.wording ?? message.clarifiedQuestion ?? message.content
+        guard let topic = ConversationTopicFollowUp.match(wording, people: people) else { return false }
+
+        let previousScope = transcript.last(where: \.isConversationTurn)?.topicScope
+        let previousPerson = previousScope?.sourceRunID == anchor.id ? previousScope?.personID : nil
+        let person = savedScope?.personID.flatMap { id in people.first { $0.id == id } }
+            ?? ConversationTopicFollowUp.selection(for: wording, in: anchor, selfProfileID: selfProfileID, previousPersonID: previousPerson)
+        let label = topic.label(language: language)
+        // In a single-person reading an unresolved explicit owner means the user
+        // is asking about somebody else. Let the planner identify that person.
+        if person == nil, people.count == 1 { return false }
+        if person == nil, people.count > 1 {
+            let state = ConversationTopicClarification(originMessageID: message.id, kind: .selectPerson(topic: label, people: people.map(ConversationTopicClarification.Person.init)),
+                                                      originalQuestion: message.clarifiedQuestion ?? message.content, sourceRunID: anchor.id)
+            presentTopicClarification(state, language: language)
+            return true
+        }
+        let expanded = message.clarifiedQuestion.flatMap { $0 == wording ? nil : $0 }
+        let question = expanded ?? person.map {
+            L10n.text("想了解\($0.participantLabel)的\(label)大致情况。",
+                      "Give an overview of \(label) for \($0.participantLabel).", language: language)
+        } ?? message.content
+        let scope = ConversationTopicScope(wording: wording, sourceRunID: anchor.id, personID: person?.id, selfProfileID: selfProfileID)
+        if person != nil, let projected = scope.projection(from: anchor, question: question),
+           calculationInputsAreCurrent(for: projected) {
+            if let index = messages.firstIndex(where: { $0.id == message.id }) {
+                messages[index].resolvedQuestion = question
+                messages[index].topicScope = scope
+            }
+            await answerFollowUp(message.content, history: [], operation: operation, run: projected, resolvedQuestion: question)
+        } else if topic.overviewMethods.isEmpty {
+            let state = ConversationTopicClarification(originMessageID: message.id, kind: .identifyTopic,
+                                                      originalQuestion: message.content)
+            presentTopicClarification(state, note: L10n.text("你想了解\(label)方面的什么情况？",
+                "What would you like to know about \(label)?", language: language), language: language)
+        } else {
+            var state = ConversationTopicClarification(originMessageID: message.id, kind: .confirmNewTopic(label),
+                                                      originalQuestion: question, sourceRunID: anchor.id)
+            state.personID = person?.id
+            let note = L10n.text("上一问的结果不足以看\(label)。", "The previous reading doesn’t cover \(label).", language: language)
+            presentTopicClarification(state, note: note + state.prompt(language: language), language: language)
+        }
+        return true
+    }
+
+    private func openIndependentOverview(_ topic: ConversationTopicFollowUp.Topic, question: String, person: OracleProfile?, language: AppLanguage) {
+        let label = topic.label(language: language)
+        let methods = topic.overviewMethods.filter { registry.plugin($0) != nil }
+        guard !methods.isEmpty else {
+            messages.append(ChatMessage(role: .assistant, content: L10n.text("可以说说\(label)方面你遇到的具体情况。", "Tell me what’s going on with \(label).", language: language)))
+            finishOperation()
+            return
+        }
+        let subject = person.map { $0.id == selfProfileID ? "本人" : "他人" } ?? localPeoplePlan(question: question).subject
+        var plan = OraclePlan(intent: label, subject: subject, methods: methods, requiredFields: [], note: "", question: question)
+        plan.requiredFields = Array(Set(registry.descriptors.filter { methods.contains($0.method) }.flatMap(\.requiredFields)))
+        if let person {
+            plan.participantIDs = [person.id]; plan.participantNames = [person.participantLabel]
+            plan.draftParticipants = [profiles.first { $0.id == person.id } ?? person]
+        } else {
+            resolveParticipants(in: &plan, question: question)
+        }
+        plan.action = "intake"
+        captureCastingPreferences(in: &plan)
+        prepareConversation(plan)
+    }
+
+    private func presentTopicClarification(_ state: ConversationTopicClarification, note: String? = nil, language: AppLanguage) {
+        var pending = state
+        let prompt = note ?? state.prompt(language: language)
+        pending.displayedPrompt = prompt
+        pendingTopicClarification = pending
+        messages.append(ChatMessage(role: .assistant, content: prompt))
+        activityMessageID = messages.last?.id
+        progress(L10n.text("等待确认本次所问", "Waiting for you to confirm the question", language: language), state: .waiting)
+        finishOperation()
+    }
+
     private func clarifyReadingExecution(_ note: String?) {
         let text = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let index = messages.lastIndex(where: { $0.role == .user })
+        if let index, pendingPlan == nil, pendingInteraction == nil {
+            let message = messages[index]
+            let language = EnglishConversation.replyLanguage(in: message.content) ?? AppLanguage.current
+            let original = message.clarifiedQuestion ?? message.content
+            if message.clarifiedQuestion != nil {
+                let reply = L10n.text("说说「\(original)」里你最想弄清的一个细节。", "What detail about “\(original)” matters most to you?", language: language)
+                messages.append(ChatMessage(role: .assistant, content: reply))
+                finishActivity()
+                finishOperation()
+                return
+            }
+            let anchor = ConversationTopicFollowUp.context(in: Array(messages[..<index]), runs: runs)
+            let overview = ConversationTopicFollowUp.match(original, people: anchor?.input.readingParticipants ?? [])
+            let namedSubject = overview?.label(language: language) ?? ConversationTopicFollowUp.namedSubject(in: original)
+            var state = ConversationTopicClarification(originMessageID: message.id,
+                kind: namedSubject.map { .confirmNewTopic($0) } ?? .identifyTopic,
+                originalQuestion: original, sourceRunID: anchor?.id)
+            if let anchor, overview != nil {
+                state.personID = ConversationTopicFollowUp.selection(for: original, in: anchor, selfProfileID: selfProfileID)?.id
+            }
+            presentTopicClarification(state, note: namedSubject != nil || text.isEmpty ? nil : text, language: language)
+            return
+        }
         messages.append(ChatMessage(role: .assistant, content: text.isEmpty ? L10n.text(
             "这次想沿用已有结果，还是按新的问题重新推演？", "Would you like to use the saved reading or start a new reading for this question?") : text))
         activityMessageID = messages.last?.id
@@ -1928,7 +2144,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         guard var plan = pendingPlan, !isBusy,
               sessionID == nil || sessionID == intakeSessionID else { return false }
         if discardMissingSupplement() { persist(); return false }
-        if let baseID = plan.baseRunID, let base = runs.first(where: { $0.id == baseID }) {
+        if let base = sourceReading(for: plan) {
             retainConfirmedTwoNumberMode(in: &plan, base: base, numbers: submittedNumbers)
         }
         initializeCastingProfile(in: &plan)
@@ -2032,7 +2248,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             || EnglishConversation.matches(plan.question, #"\byarrow(?: stalks?)?\b"#) ? "yarrow" : "coins"
         let style = plan.liuyaoCastingMode?.rawValue ?? legacyStyle
         var input: OracleInput
-        if let baseID = plan.baseRunID, let base = runs.first(where: { $0.id == baseID }) {
+        if let base = sourceReading(for: plan) {
             input = supplementInput(base: base, plan: plan, participants: participants, numbers: numbers)
         } else {
             input = OracleInput(question: plan.question, profile: participants.first ?? OracleProfile(), numbers: numbers,
@@ -2089,11 +2305,11 @@ struct CastingLocationDraft: Equatable, Sendable {
     }
 
     private func startReading(input: OracleInput, plan: OraclePlan, isTarotClarification: Bool = false) {
-        guard plan.baseRunID == nil || runs.contains(where: { $0.id == plan.baseRunID }) else {
+        let base = sourceReading(for: plan)
+        guard plan.baseRunID == nil || base != nil else {
             notice = L10n.text("原推演记录已删除，无法继续这次补充推演。", "The original reading was deleted, so this follow-up cannot continue.")
             progress(L10n.text("补充推演已取消", "Follow-up reading canceled"), state: .cancelled); finishOperation(); return
         }
-        let base = plan.baseRunID.flatMap { id in runs.first { $0.id == id } }
         let reused = isTarotClarification ? (base?.results ?? []).filter { $0.method != .tarot }
             : reusableResults(input: input, plan: plan)
         let run = OracleRun(input: input, plan: plan, results: reused,
@@ -2214,7 +2430,10 @@ struct CastingLocationDraft: Equatable, Sendable {
         }
         let replyLanguage = EnglishConversation.replyLanguage(in: run.plan.followUpQuestion ?? run.input.question) ?? AppLanguage.current
         let history: [AIConversationTurn]
-        if run.plan.baseRunID == nil, let boundary = transcript.lastIndex(where: {
+        if run.plan.baseRunID != nil, let scope = run.plan.sourceTopicScope {
+            let turns = transcript.filter { $0.runID == runID || $0.topicScope?.isSameTopic(as: scope, people: run.input.readingParticipants) == true }
+            history = ContextCompressor.history(messages: turns, summary: .init(), language: replyLanguage)
+        } else if run.plan.baseRunID == nil, let boundary = transcript.lastIndex(where: {
             $0.deletedRunID != nil || ($0.runID != nil && $0.runID != runID)
         }) {
             // A new reading has its own people and inputs. Its synthesis should
@@ -2312,12 +2531,27 @@ struct CastingLocationDraft: Equatable, Sendable {
                                 retryReplyID: UUID? = nil, resolvedQuestion: String? = nil) async {
         guard operationID == operation, !Task.isCancelled else { return }
         let citedQuestion: String?
+        var topicScope: ConversationTopicScope?
+        var answerHistory = history
         switch analysisAttempt {
         case let .planning(questionID), let .followUp(questionID, _, _, _):
             let transcript = Array(messages.prefix { $0.id != questionID })
-            let referenceID = messages.first { $0.id == questionID }?.referenceMessageID
+            let request = messages.first { $0.id == questionID }
+            let referenceID = request?.referenceMessageID
             let reference = referenceID.flatMap { id in
                 ConversationPlanningReference.candidates(in: transcript, runs: runs).first { $0.messageID == id }
+            }
+            if let run {
+                topicScope = request?.topicScope ?? reference?.topicScope
+                if topicScope?.sourceRunID != run.id { topicScope = nil }
+                if let topicScope, let index = messages.firstIndex(where: { $0.id == questionID }) {
+                    messages[index].topicScope = topicScope
+                    // Keep earlier answers about this person and topic, including the
+                    // advice a follow-up refers to, without importing another reading.
+                    let people = run.input.readingParticipants
+                    let relevant = transcript.filter { $0.topicScope?.isSameTopic(as: topicScope, people: people) == true }
+                    answerHistory = ContextCompressor.history(messages: relevant, summary: .init())
+                }
             }
             citedQuestion = reference.map { $0.resolvedQuestion ?? $0.excerpt }
         default:
@@ -2330,7 +2564,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         } else {
             messageID = UUID()
             messages.append(ChatMessage(id: messageID, role: .assistant, content: "", runID: run?.id,
-                                        resolvedQuestion: resolvedQuestion))
+                                        resolvedQuestion: resolvedQuestion, topicScope: topicScope))
         }
         if case let .planning(questionID) = analysisAttempt {
             analysisAttempt = .followUp(questionID: questionID, replyID: messageID, runID: run?.id, tarotOffer: tarotOffer)
@@ -2352,7 +2586,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         #endif
         do {
             let text = try await AIQuotaTaskScope.$stage.withValue(quotaStage("answer")) {
-            try await client.followUp(question: question, run: run, profile: profile, history: history,
+            try await client.followUp(question: question, run: run, profile: profile, history: answerHistory,
                                                 resolvedQuestion: resolvedQuestion, citedQuestion: citedQuestion,
                                                 preparationContext: pendingPreparationContext(), language: replyLanguage, voice: OracleVoiceStyle.current) { [weak self] delta in
                 await self?.appendStreamDelta(delta, to: messageID, operation: operation, followUp: true)
@@ -2391,13 +2625,17 @@ struct CastingLocationDraft: Equatable, Sendable {
         case let .followUp(questionID, replyID, runID, tarotOffer):
             guard let index = messages.firstIndex(where: { $0.id == questionID }) else { return }
             let question = messages[index]
-            let run = runID.flatMap { id in runs.first { $0.id == id } }
+            let run = runID.flatMap { id -> OracleRun? in
+                guard let saved = runs.first(where: { $0.id == id }) else { return nil }
+                guard let scope = question.topicScope else { return saved }
+                return scope.projection(from: saved, question: question.resolvedQuestion ?? scope.wording)
+            }
             let language = EnglishConversation.replyLanguage(in: question.content) ?? AppLanguage.current
-            let history = ContextCompressor.history(messages: Array(messages.prefix(upTo: index)), summary: summary, language: language)
+            let history = question.startsIndependentTopic == true ? [] : ContextCompressor.history(messages: Array(messages.prefix(upTo: index)), summary: summary, language: language)
             beginActivitySession(); notice = nil; activityMessageID = replyID
             let operation = UUID(); operationID = operation; phase = .synthesizing
             task = Task { [weak self] in
-                await self?.answerFollowUp(question.content, history: history, operation: operation, run: run,
+                await self?.answerFollowUp(question.clarifiedQuestion ?? question.content, history: history, operation: operation, run: run,
                                            tarotOffer: tarotOffer, retryReplyID: replyID, resolvedQuestion: question.resolvedQuestion)
             }
         case let .reading(runID, messageID, needsCalculation):

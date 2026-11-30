@@ -16,6 +16,83 @@ final class ConversationHistoryTests: XCTestCase {
                    createdAt: Date(timeIntervalSince1970: 10))
     }
 
+    func testClarifyingAnUnlistedTopicRetainsTheOriginalTimeQuestion() {
+        let pending = ConversationTopicClarification(originMessageID: UUID(), kind: .identifyTopic,
+                                                    originalQuestion: "那下周呢？")
+        guard case let .continueTopic(topic) = pending.resolve("接着问创业项目", language: .simplifiedChinese) else {
+            return XCTFail("Expected the user's named topic")
+        }
+        XCTAssertEqual(topic, "创业项目")
+        let question = pending.continuedQuestion(for: topic, language: .simplifiedChinese)
+        XCTAssertTrue(question.contains(topic))
+        XCTAssertTrue(question.contains("下周"))
+        XCTAssertEqual(pending.resolve("新问题，明天的面试还要去吗？", language: .simplifiedChinese),
+                       .newQuestion("明天的面试还要去吗？"))
+        XCTAssertEqual(pending.resolve("新问题？？", language: .simplifiedChinese), .askForNewQuestion)
+        let awaiting = ConversationTopicClarification(originMessageID: pending.originMessageID, kind: .awaitingNewQuestion,
+                                                      originalQuestion: pending.originalQuestion)
+        XCTAssertEqual(awaiting.resolve("工作", language: .simplifiedChinese), .newQuestion("工作"))
+        XCTAssertEqual(awaiting.resolve("接着问工作", language: .simplifiedChinese), .continueTopic("工作"))
+        let confirmed = ConversationTopicClarification(originMessageID: UUID(), kind: .confirmNewTopic("工作"))
+        XCTAssertEqual(confirmed.resolve("接着问工作", language: .simplifiedChinese), .newQuestion("工作"))
+        guard case .showChoices = confirmed.resolve("只用上次的盘看工作", language: .simplifiedChinese) else {
+            return XCTFail("An explicit request to use only the old chart must not start another reading")
+        }
+    }
+
+    func testParticipantChoiceNeedsOneIdentifiablePersonAndAllowsUnrelatedQuestions() {
+        let people = [OracleProfile(alias: "甲"), OracleProfile(alias: "乙")].map(ConversationTopicClarification.Person.init)
+        let pending = ConversationTopicClarification(originMessageID: UUID(), kind: .selectPerson(topic: "工作", people: people))
+        XCTAssertEqual(pending.resolve("对方的", language: .simplifiedChinese, selfProfileID: people[1].id), .person(people[0], topic: "工作"))
+        XCTAssertEqual(pending.resolve("第二个", language: .simplifiedChinese), .person(people[1], topic: "工作"))
+        XCTAssertEqual(pending.resolve("甲明天要去面试吗？", language: .simplifiedChinese), .ordinaryMessage)
+        guard case .showChoices = pending.resolve("对方的", language: .simplifiedChinese) else {
+            return XCTFail("Without a confirmed self, either person could be the other")
+        }
+        var alreadyListed = pending
+        alreadyListed.didShowChoices = true
+        guard case .finish = alreadyListed.resolve("嗯", language: .simplifiedChinese) else {
+            return XCTFail("A second unclear answer must not repeat the choices")
+        }
+    }
+
+    func testTargetedClarificationCarriesUserDetailsWithoutAddingAssistantWording() {
+        var pending = ConversationTopicClarification(originMessageID: UUID(), kind: .identifyTopic,
+                                                     originalQuestion: "我该接这个 offer 吗？")
+        pending.displayedPrompt = "你更关心薪资还是通勤？"
+        for input in ["想看薪资", "陈平", "第二个"] {
+            guard case let .supplement(request) = pending.resolve(input, language: .simplifiedChinese) else {
+                return XCTFail("Expected a clarification for \(input)")
+            }
+            XCTAssertTrue(request.contains(pending.originalQuestion))
+            XCTAssertTrue(request.contains(input))
+            XCTAssertFalse(request.contains("通勤"))
+        }
+        XCTAssertEqual(pending.resolve("明天的面试能通过吗？", language: .simplifiedChinese), .ordinaryMessage)
+        XCTAssertEqual(pending.resolve("你怎么那么笨？", language: .simplifiedChinese), .ordinaryMessage)
+        pending.displayedPrompt = "具体是指谁？"
+        guard case .finish = pending.resolve("第二个", language: .simplifiedChinese) else {
+            return XCTFail("The prompt offered no numbered alternatives")
+        }
+    }
+
+    func testExplicitPersonRedirectsBeforeAcceptingAnIndependentTopic() {
+        let people = [OracleProfile(alias: "陈平"), OracleProfile(alias: "李岚")]
+        for kind in [ConversationTopicClarification.Kind.identifyTopic, .confirmNewTopic("工作")] {
+            let pending = ConversationTopicClarification(originMessageID: UUID(), kind: kind, personID: people[0].id)
+            for input in ["她的工作呢", "对方的财运呢", "李岚的工作呢", "What about her career?"] {
+                XCTAssertEqual(pending.resolve(input, language: .simplifiedChinese, selfProfileID: people[0].id, people: people),
+                               .redirectTopic(input))
+            }
+        }
+        let pending = ConversationTopicClarification(originMessageID: UUID(), kind: .confirmNewTopic("工作"))
+        for input in ["继续原来的", "只用旧盘"] {
+            guard case .showChoices = pending.resolve(input, language: .simplifiedChinese) else {
+                return XCTFail("An explicit choice of the old reading must not authorize a new one")
+            }
+        }
+    }
+
     @MainActor func testNewChatRestoresPreviousTranscriptAndSurvivesRestart() async throws {
         let vault = try temporaryVault()
         let store = OracleStore(vault: vault, bootstrapCredential: false)

@@ -136,6 +136,7 @@ enum PlanningPrompt {
         每轮根据本条问题和准确引用的已有结果重新判断coverage。解释依据、细化建议，或从全年结果细看其覆盖的下半年，证据足够时为existing。已明确要推演同一目标且新增方法或维度超出已有证据时为additional，只补缺的部分并复用已有结果。明确要求推演新的时段、对象、条件或独立问题为changed。目标无法确定才用unknown。明确重抽、重起时operation为recast。仅提日期、条件变化、时间自然流逝或要求更详细，不自动授权重算。
         action映射：answer→reply，collect→collect，clarify→clarify；recast且coverage明确→intake；calculate+changed→intake；calculate+additional且有可引用推演→supplement，否则intake；calculate+existing且有可用推演→reply，否则intake；calculate/recast+unknown→clarify。
         relation：独立问题newQuestion；沿同一事项追问/解释/明确重抽为continuation；同一事实际安排变化为changedConditions；明确增删更换对象为changedParticipants；指代不清ambiguous。continuation、changedConditions、changedParticipants必须准确复制列表messageID，不能用runID/人员ID。明确点名旧事项优先匹配它，不按列表顺序；无run引用仅能沿用对话事实，不能套另一盘。newQuestion/ambiguous不填referenceMessageID，ambiguous须clarify。
+        省略句中已经点明新主题且前文对象唯一时，沿用该对象，按本条主题给概览。切换关注点不自动继承上一主题的年份、结论或一次性牌卦。若已有可用的同人本命资料覆盖本条主题，直接解读。仅在确有多个合理对象或事项、选择会影响回答时，指名候选提问。
         resolvedQuestion只把本条与所引用问答已明确的对象和条件补全，保留问法及限制，不能带入其他事项的参与人；无法确定参与人时沿用“对方”等原称呼。subject=他人不套本人；没有selfID不把目录第一人当本人；多人按完整对象名单，使用档案代称或编号识别参与人，代称重复时先澄清。currentTime只帮助理解相对日期，不是出生或起局时间。
         intake/supplement从插件目录评估所有方法。问事和对象明确、用户未指定方法时，直接选择最相关的方法，返回非空methods。按方法对本条问题的直接贡献、互补视角或独立交叉验证来选，同时考虑资料和操作成本。不设固定数量。窄问题可选一项，几个方法都有实质贡献就都选。有更广的实际问题或用户要求全面比较时可选更多，每个目录方法都有实质贡献时可以全选。
         用户明确指定的目录内方法决定本轮范围，即使没说“只用”也列入mandatoryMethods。仅请求目录外方法时设置operation=answer、action=reply，说明应用当前无法执行该方法。有明确追加、综合或并用其他方法的要求时才拓宽范围。继续同一问事时保留仍适用的明确限制。明确问事只说明将如何继续，别请用户先挑一种方法。

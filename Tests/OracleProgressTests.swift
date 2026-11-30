@@ -896,17 +896,17 @@ final class OracleProgressTests: XCTestCase {
     }
 }
 
-private final class AnalysisURLProtocol: URLProtocol, @unchecked Sendable {
+final class AnalysisURLProtocol: URLProtocol, @unchecked Sendable {
     enum Response {
         case hold(String)
         case delayedTail(String, String, TimeInterval, String)
         case delayedPlan(String, TimeInterval, String)
         case truncate(String)
         case complete(String)
-        case checkedReply(String, questionIncludes: [String], priorTurn: String, includesEvidence: String?, excludesEvidence: String,
-                          complete: Bool = true, questionExcludes: [String] = [])
+        case checkedReply(String, questionIncludes: [String], priorTurn: String? = nil, includesEvidence: String?, excludesEvidence: String,
+                          complete: Bool = true, questionExcludes: [String] = [], excludedFromHistory: String? = nil)
         case networkError
-        case plan(String, requiringReference: UUID? = nil, excludingReference: UUID? = nil)
+        case plan(String, requiringReference: UUID? = nil, excludingReference: UUID? = nil, questionIncludes: [String] = [])
     }
 
     private static let lock = NSLock()
@@ -964,9 +964,10 @@ private final class AnalysisURLProtocol: URLProtocol, @unchecked Sendable {
             }
         case .networkError:
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
-        case .plan(let content, let requiringReference, let excludingReference):
-            if requiringReference != nil || excludingReference != nil {
+        case .plan(let content, let requiringReference, let excludingReference, let questionIncludes):
+            if requiringReference != nil || excludingReference != nil || !questionIncludes.isEmpty {
                 guard let user = (try? requestTurns())?.last?["content"],
+                      questionIncludes.allSatisfy({ user.contains($0) }),
                       requiringReference.map({ user.localizedCaseInsensitiveContains($0.uuidString) }) ?? true,
                       excludingReference.map({ !user.localizedCaseInsensitiveContains($0.uuidString) }) ?? true else {
                     client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
@@ -976,14 +977,15 @@ private final class AnalysisURLProtocol: URLProtocol, @unchecked Sendable {
             let body: [String: Any] = ["choices": [["message": ["content": content], "finish_reason": "stop"]]]
             if sendJSON(body, contentType: "application/json") { client?.urlProtocolDidFinishLoading(self) }
         case .checkedReply(let content, let questionIncludes, let priorTurn, let includesEvidence, let excludesEvidence,
-                           let complete, let questionExcludes):
+                           let complete, let questionExcludes, let excludedFromHistory):
             guard let turns = try? requestTurns(), let system = turns.first?["content"],
                   turns.last?["role"] == "user", let question = turns.last?["content"],
                   questionIncludes.allSatisfy({ question.contains($0) }),
                   questionExcludes.allSatisfy({ !question.contains($0) }),
-                  turns.dropLast().contains(["role": "user", "content": priorTurn]),
+                  priorTurn.map({ turns.dropLast().contains(["role": "user", "content": $0]) }) ?? true,
                   includesEvidence.map({ system.contains($0) }) ?? true,
-                  !system.contains(excludesEvidence) else {
+                  !system.contains(excludesEvidence),
+                  excludedFromHistory.map({ text in !turns.contains { $0["content"]?.contains(text) == true } }) ?? true else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
                 return
             }
