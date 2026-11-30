@@ -353,6 +353,7 @@ final class FormIntakeUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
             cast.tap()
         }
+        openCompletedCoinHexagram(in: app)
         let confirm = app.buttons["confirmInteraction"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)

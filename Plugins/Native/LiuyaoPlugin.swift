@@ -107,6 +107,10 @@ struct LiuyaoPlugin: OraclePlugin {
                 ? L10n.text("BlindOracle Swift · 用户实体铜钱录入 / 京房八宫纳甲 / 周易64卦384爻辞本地MIT录文", "BlindOracle Swift · user-entered physical coin tosses / Jing Fang Eight Palaces and Na Jia / local I Ching collection of 64 hexagrams and 384 lines (MIT)")
                 : L10n.text("BlindOracle Swift · 铜钱/大衍概率 / 京房八宫纳甲 / 周易64卦384爻辞本地MIT录文", "BlindOracle Swift · coin and yarrow probabilities / Jing Fang Eight Palaces and Na Jia / local I Ching collection of 64 hexagrams and 384 lines (MIT)"))
     }
+    static func lineName(_ value: Int) -> String {
+        switch value { case 6: L10n.text("老阴", "Old yin"); case 7: L10n.text("少阳", "Young yang"); case 8: L10n.text("少阴", "Young yin"); default: L10n.text("老阳", "Old yang") }
+    }
+
     static func coinLine<R: RandomNumberGenerator>(using rng: inout R) -> Int {
         (0..<3).reduce(0) { sum, _ in sum + Int.random(in: 2...3, using: &rng) }
     }

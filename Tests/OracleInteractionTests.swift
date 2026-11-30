@@ -302,6 +302,52 @@ final class OracleInteractionTests: XCTestCase {
         XCTAssertFalse(OracleInteractionPolicy.isValid(.init(requestID: request.id, numbers: [1], lines: [6, 7, 8, 9, 7, 7]), for: request, complete: true))
     }
 
+    func testThreeCoinTrayKeepsEveryProjectedCoinInsideTheInnerRim() {
+        let directions = (0..<64).map { step in
+            let angle = CGFloat(step) * 2 * .pi / 64
+            return CGPoint(x: cos(angle), y: sin(angle))
+        }
+        func fits(_ footprint: CGRect, in rim: CGRect) -> Bool {
+            // Check the rendered perimeter against the implicit equation of the lacquer ellipse.
+            let centerX = 2 * (footprint.midX - rim.midX) / rim.width
+            let centerY = 2 * (footprint.midY - rim.midY) / rim.height
+            let radiusX = footprint.width / rim.width
+            let radiusY = footprint.height / rim.height
+            return directions.allSatisfy { direction in
+                let x = centerX + radiusX * direction.x
+                let y = centerY + radiusY * direction.y
+                return x * x + y * y <= 1.000001
+            }
+        }
+
+        for width: CGFloat in [240, 296, 360, 374, 425] {
+            let layout = ThreeCoinTrayLayout(size: CGSize(width: width, height: width / ThreeCoinTrayLayout.aspectRatio))
+            for toss in 1...6 {
+                for coin in 0..<3 {
+                    let fromFace = 2 + (coin + toss) % 2
+                    for toFace in [2, 3] {
+                        for gathered in [false, true] {
+                            // Includes held/idle, release, both bounces and the settled pose.
+                            for frame in 0...90 {
+                                let pose = layout.pose(coin: coin, fromToss: toss - 1, toToss: toss,
+                                                       gathered: gathered, fromFace: fromFace, toFace: toFace,
+                                                       elapsed: Double(frame) / 120)
+                                for (part, bounds) in [("face", pose.coinBounds), ("edge", pose.edgeBounds),
+                                                       ("shadow", pose.shadowBounds)] {
+                                    if !fits(bounds, in: layout.lacquerBounds) {
+                                        XCTFail("\(part) outside tray at width \(width), toss \(toss), coin \(coin), " +
+                                                "\(fromFace)→\(toFace), gathered \(gathered), frame \(frame)/120: \(bounds)")
+                                        return
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     func testOnlyCurrentStepCanCompleteAndAllResponsesEnterInputSnapshot() {
         let requests = [OracleInteractionRequest(method: .meihua, kind: .numbers),
                         OracleInteractionRequest(method: .liuyao, kind: .coins)]

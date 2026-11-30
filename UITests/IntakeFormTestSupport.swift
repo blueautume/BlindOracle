@@ -1,6 +1,15 @@
 import XCTest
 
 extension XCTestCase {
+    @MainActor func openCompletedCoinHexagram(in app: XCUIApplication,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let viewHexagram = app.buttons["viewCoinHexagram"]
+        XCTAssertTrue(viewHexagram.waitForExistence(timeout: 10), file: file, line: line)
+        XCTAssertTrue(viewHexagram.isHittable, file: file, line: line)
+        viewHexagram.tap()
+        XCTAssertTrue(app.buttons["confirmInteraction"].waitForExistence(timeout: 5), file: file, line: line)
+    }
+
     @MainActor func selectCastingMode(method: String, mode: String, in app: XCUIApplication,
                                      language: String = "zh-Hans", file: StaticString = #filePath, line: UInt = #line) {
         let data = app.tabBars.buttons[language == "en" ? "Data" : "数据"]

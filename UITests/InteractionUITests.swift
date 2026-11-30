@@ -324,12 +324,13 @@ final class InteractionUITests: XCTestCase {
         XCTAssertTrue(cast.waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons.matching(identifier: "castCoins").count, 1)
         XCTAssertFalse(app.buttons["confirmIntake"].exists)
-        XCTAssertFalse(app.buttons["confirmInteraction"].isEnabled)
+        XCTAssertFalse(app.buttons["confirmInteraction"].exists)
         for index in 0..<6 {
             waitUntilEnabled(cast)
             cast.tap()
             if index == 2 { capture("six-coins-halfway", in: app) }
         }
+        openCompletedCoinHexagram(in: app)
         let confirm = app.buttons["confirmInteraction"]
         waitUntilEnabled(confirm)
         capture("six-coins-complete", in: app)
@@ -342,13 +343,95 @@ final class InteractionUITests: XCTestCase {
         capture("numbers-in-meihua-result", in: app)
     }
 
+    @MainActor func testBronzeCoinLongPressResumeAndCompleteSixLines() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reset-language",
+                               "-oracle.appLanguage", "zh-Hans"]
+        app.launch()
+        send("只用六爻看看这次出行如何安排", in: app)
+        confirmIntake(in: app)
+
+        let cast = app.buttons["castCoins"]
+        let confirm = app.buttons["confirmInteraction"]
+        let progress = app.staticTexts["coinCastProgress"]
+        let lineTitle = app.staticTexts["coinLineTitle"]
+        let viewHexagram = app.buttons["viewCoinHexagram"]
+
+        @MainActor func expectCount(_ count: Int, line: UInt = #line) {
+            let expected = NSPredicate(format: "label == %@", "已得 \(count) / 6 爻")
+            let update = XCTNSPredicateExpectation(predicate: expected, object: progress)
+            XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 5), .completed, line: line)
+            XCTAssertFalse(confirm.exists, line: line)
+            if count < 6 {
+                XCTAssertFalse(viewHexagram.exists, line: line)
+                waitUntilEnabled(cast)
+                XCTAssertTrue(cast.isHittable, line: line)
+            }
+        }
+
+        XCTAssertTrue(cast.waitForExistence(timeout: 15))
+        expectCount(0)
+        capture("bronze-coins-ready", in: app)
+        cast.press(forDuration: 1.1)
+        expectCount(1)
+        XCTAssertTrue(lineTitle.waitForExistence(timeout: 5))
+        let firstLine = lineTitle.label
+        XCTAssertFalse(firstLine.isEmpty)
+        capture("bronze-coins-first-line", in: app)
+
+        app.buttons["deferInteraction"].tap()
+        XCTAssertTrue(cast.waitForNonExistence(timeout: 5))
+        let resume = app.buttons["interactionCard"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        for _ in 0..<5 where !resume.isHittable { app.scrollViews["chatTranscript"].swipeUp() }
+        XCTAssertTrue(resume.isHittable)
+        resume.tap()
+        XCTAssertTrue(cast.waitForExistence(timeout: 10))
+        expectCount(1)
+        XCTAssertEqual(lineTitle.label, firstLine)
+
+        for count in 2...6 {
+            cast.tap()
+            expectCount(count)
+        }
+        XCTAssertFalse(cast.exists)
+        XCTAssertTrue(viewHexagram.isHittable)
+        capture("bronze-coins-complete", in: app)
+        openCompletedCoinHexagram(in: app)
+        let reviewTitle = app.staticTexts["coinReviewTitle"]
+        XCTAssertEqual(reviewTitle.label, "六爻成卦")
+        let original = app.staticTexts["coinOriginalName"]
+        XCTAssertTrue(original.exists)
+        XCTAssertFalse(original.label.isEmpty)
+        let changed = app.staticTexts["coinChangedName"]
+        let hasChangedHexagram = changed.exists
+        if hasChangedHexagram { XCTAssertFalse(changed.label.isEmpty) }
+
+        let names = ["老阴", "少阳", "少阴", "老阳"]
+        var lineNames: [String] = []
+        for index in 0..<6 {
+            let row = app.descendants(matching: .any).matching(identifier: "castLine-\(index)").firstMatch
+            XCTAssertTrue(row.exists, "Missing cast record \(index + 1)")
+            lineNames.append(try XCTUnwrap(names.first(where: { row.label.contains($0) }), row.label))
+        }
+        XCTAssertTrue(firstLine.contains(lineNames[0]))
+        XCTAssertEqual(hasChangedHexagram, lineNames.contains("老阴") || lineNames.contains("老阳"))
+        waitUntilEnabled(confirm)
+        for _ in 0..<5 where !confirm.isHittable { app.swipeUp() }
+        XCTAssertTrue(confirm.isHittable)
+        capture("bronze-coins-hexagram-details", in: app)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
+    }
+
     @MainActor func testYarrowInteractionUsesThreeChangesAndCompletesSixLines() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reset-language",
                                "-oracle.appLanguage", "zh-Hans"]
         app.launch()
         selectCastingMode(method: "liuyao", mode: "yarrow", in: app)
-        send("用蓍草看看明天这件事如何推进", in: app)
+        send("只用六爻蓍草看看明天出行如何安排", in: app)
         confirmIntake(in: app)
         let cast = app.buttons["castCoins"]
         XCTAssertTrue(cast.waitForExistence(timeout: 10))

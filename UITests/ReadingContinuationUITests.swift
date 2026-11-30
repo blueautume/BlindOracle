@@ -92,7 +92,7 @@ final class ReadingContinuationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["castCoins"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons.matching(identifier: "castCoins").count, 1)
         XCTAssertFalse(app.buttons["confirmIntake"].exists)
-        XCTAssertFalse(app.buttons["confirmInteraction"].isEnabled)
+        XCTAssertFalse(app.buttons["confirmInteraction"].exists)
         capture("explicit-new-reading-starts-coins", in: app)
     }
 
@@ -113,6 +113,7 @@ final class ReadingContinuationUITests: XCTestCase {
             waitUntilEnabled(cast)
             cast.tap()
         }
+        openCompletedCoinHexagram(in: app)
         let confirm = app.buttons["confirmInteraction"]
         waitUntilEnabled(confirm)
         confirm.tap()

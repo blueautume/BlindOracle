@@ -575,6 +575,7 @@ final class BlindOracleUITests: XCTestCase {
             XCTAssertTrue(cast.isHittable)
             cast.tap()
         }
+        openCompletedCoinHexagram(in: app)
         let confirm = app.buttons["confirmInteraction"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)

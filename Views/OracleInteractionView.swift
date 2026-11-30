@@ -14,7 +14,6 @@ struct OracleInteractionView: View {
     @State private var isShuffling = false
     @State private var shuffleTurns = 0
     @State private var tossing = false
-    @State private var coinTurns = 0
     @State private var flipping = false
     @State private var isCompleting = false
     @State private var numberTurns = 0
@@ -26,6 +25,7 @@ struct OracleInteractionView: View {
     }
     private var isYarrow: Bool { liuyaoMode == .yarrow }
     private var isManual: Bool { liuyaoMode == .manual }
+    private var usesCoinTable: Bool { session.currentRequest?.kind == .coins && liuyaoMode == .coins }
     private var requiredNumberCount: Int { session.currentRequest?.requiredNumberCount ?? 3 }
     private var clarificationNumber: Int { (session.input.tarotClarificationRounds?.count ?? 0) + 1 }
     private var navigationTitle: String {
@@ -68,27 +68,34 @@ struct OracleInteractionView: View {
             ZStack {
                 PaperBackground()
                 if let request = session.currentRequest {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 24) {
-                            heading(request)
-                            switch request.kind {
-                            case .numbers: numberSelection
-                            case .coins:
-                                if isManual { manualLineEntry } else { coinCasting }
-                            case .tarot: tarotReading(request)
+                    if usesCoinTable {
+                        ThreeCoinCastingView(seed: session.seed, lines: response.lines, question: session.input.question,
+                                             confirmTitle: confirmationTitle(for: request), isCompleting: isCompleting,
+                                             didLand: { value in updateResponse { $0.lines.append(value) } },
+                                             onConfirm: confirmResponse)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 24) {
+                                heading(request)
+                                switch request.kind {
+                                case .numbers: numberSelection
+                                case .coins:
+                                    if isManual { manualLineEntry } else { yarrowInteraction }
+                                case .tarot: tarotReading(request)
+                                }
                             }
+                            .frame(maxWidth: 650)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 24)
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: 650)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 24)
-                        .frame(maxWidth: .infinity)
+                        .scrollDismissesKeyboard(.interactively)
+                        .accessibilityIdentifier("interactionScroll")
+                        .safeAreaInset(edge: .bottom, spacing: 0) { footer(for: request) }
                     }
-                    .scrollDismissesKeyboard(.interactively)
-                    .accessibilityIdentifier("interactionScroll")
-                    .safeAreaInset(edge: .bottom, spacing: 0) { footer(for: request) }
                 }
             }
-            .navigationTitle(navigationTitle)
+            .navigationTitle(usesCoinTable ? "" : navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let cancel = onCancel {
@@ -282,7 +289,7 @@ struct OracleInteractionView: View {
                 Text(L10n.text(["初爻 · 第一次", "二爻 · 第二次", "三爻 · 第三次", "四爻 · 第四次", "五爻 · 第五次", "上爻 · 第六次"][index], "Line \(index + 1) · Toss \(index + 1)"))
                     .font(.system(size: 13, design: .serif)).foregroundStyle(InkTheme.ink)
                 Spacer()
-                Text(entered ? lineName(response.lines[index]) : available ? L10n.text("请录入", "Enter result") : L10n.text("待前一爻", "Enter the previous line first"))
+                Text(entered ? LiuyaoPlugin.lineName(response.lines[index]) : available ? L10n.text("请录入", "Enter result") : L10n.text("待前一爻", "Enter the previous line first"))
                     .font(.system(size: 11)).foregroundStyle(InkTheme.secondary)
             }
             HStack(spacing: 10) {
@@ -297,7 +304,7 @@ struct OracleInteractionView: View {
                     } label: {
                         VStack(spacing: 5) {
                             Text(String(value)).font(.system(size: 20, weight: .medium, design: .serif))
-                            Text(lineName(value)).font(.system(size: 10))
+                            Text(LiuyaoPlugin.lineName(value)).font(.system(size: 10))
                         }
                         .foregroundStyle(selected ? InkTheme.cinnabar : InkTheme.ink)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
@@ -306,7 +313,7 @@ struct OracleInteractionView: View {
                     }
                     .buttonStyle(.plain).disabled(!available)
                     .opacity(available ? 1 : 0.4)
-                    .accessibilityLabel(L10n.text("第\(index + 1)爻，\(value)，\(lineName(value))", "Line \(index + 1), \(value), \(lineName(value))"))
+                    .accessibilityLabel(L10n.text("第\(index + 1)爻，\(value)，\(LiuyaoPlugin.lineName(value))", "Line \(index + 1), \(value), \(LiuyaoPlugin.lineName(value))"))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("manualLine-\(index)-\(value)")
                 }
@@ -314,31 +321,21 @@ struct OracleInteractionView: View {
         }
     }
 
-    private var coinCasting: some View {
+    private var yarrowInteraction: some View {
         VStack(spacing: 22) {
             PaperCard {
                 VStack(spacing: 24) {
                     HStack {
-                        Text(response.lines.count == 6 ? L10n.text("六爻已成", "Hexagram complete") : isYarrow ? L10n.text("第\(response.lines.count + 1)爻 · 三变归奇", "Line \(response.lines.count + 1) · Three changes") : L10n.text("第\(response.lines.count + 1)次投掷", "Toss \(response.lines.count + 1)"))
+                        Text(response.lines.count == 6 ? L10n.text("六爻已成", "Hexagram complete") : L10n.text("第\(response.lines.count + 1)爻 · 三变归奇", "Line \(response.lines.count + 1) · Three changes"))
                             .font(.system(size: 16, design: .serif)).foregroundStyle(InkTheme.ink)
                         Spacer()
                         Text("\(response.lines.count) / 6").font(.system(size: 12)).monospacedDigit().foregroundStyle(InkTheme.secondary)
                     }
-                    if isYarrow {
-                        yarrowCasting
-                    } else {
-                        HStack(spacing: 17) {
-                            ForEach(0..<3, id: \.self) { index in
-                                coin(at: index)
-                                    .rotation3DEffect(.degrees(reduceMotion ? 0 : Double(coinTurns) * 720), axis: (x: 1, y: 0.35, z: 0))
-                                    .offset(y: tossing && !reduceMotion ? -14 : 0)
-                            }
-                        }.frame(maxWidth: .infinity).padding(.vertical, 10)
-                    }
-                    Text(response.lines.isEmpty ? (isYarrow ? L10n.text("四十九策，静候三变。", "Forty-nine stalks are ready for the three changes.") : L10n.text("心中留着这一问，再投下三枚铜钱。", "Hold the question in mind and toss the three coins.")) : lineDescription(response.lines.last!))
+                    yarrowCasting
+                    Text(response.lines.last.map(lineDescription) ?? L10n.text("四十九策，静候三变。", "Forty-nine stalks are ready for the three changes."))
                         .font(.system(size: 12, design: .serif)).foregroundStyle(InkTheme.secondary)
-                    Button(action: tossCoins) {
-                        Label(castButtonTitle, systemImage: isYarrow ? "line.3.horizontal" : "arrow.triangle.2.circlepath")
+                    Button(action: castYarrowLine) {
+                        Label(yarrowButtonTitle, systemImage: "line.3.horizontal")
                             .frame(maxWidth: .infinity).padding(.vertical, 13)
                             .font(.system(size: 15, design: .serif)).foregroundStyle(InkTheme.cinnabar)
                             .background(InkTheme.cinnabar.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
@@ -355,7 +352,7 @@ struct OracleInteractionView: View {
                                 .font(.system(size: 11, design: .serif)).foregroundStyle(InkTheme.secondary).frame(width: 32)
                             if response.lines.indices.contains(index) {
                                 hexagramLine(response.lines[index])
-                                Text(lineName(response.lines[index])).font(.system(size: 10)).foregroundStyle(InkTheme.secondary).frame(width: 28)
+                                Text(LiuyaoPlugin.lineName(response.lines[index])).font(.system(size: 10)).foregroundStyle(InkTheme.secondary).frame(width: 28)
                             } else {
                                 Rectangle().fill(InkTheme.line.opacity(0.45)).frame(height: 1)
                                 Text(L10n.text("待投", "Pending")).font(.system(size: 10)).foregroundStyle(InkTheme.secondary.opacity(0.6)).frame(width: 28)
@@ -369,20 +366,14 @@ struct OracleInteractionView: View {
         }
     }
 
-    private var coinFaces: [[Int]] {
-        var random = OracleSeededRandom(seed: session.seed)
-        return (0..<6).map { _ in (0..<3).map { _ in Int.random(in: 2...3, using: &random) } }
-    }
-
     private var yarrowCasts: [(value: Int, removals: [Int])] {
         var random = OracleSeededRandom(seed: session.seed)
         return (0..<6).map { _ in LiuyaoPlugin.yarrowCast(using: &random) }
     }
 
-    private var castButtonTitle: String {
+    private var yarrowButtonTitle: String {
         if response.lines.count == 6 { return L10n.text("六爻已成", "Hexagram complete") }
-        if isYarrow { return response.lines.isEmpty ? L10n.text("归奇，留下初爻", "Cast the first line") : L10n.text("再行三变", "Cast the next line") }
-        return response.lines.isEmpty ? L10n.text("投下铜钱", "Toss coins") : L10n.text("再投一次", "Toss again")
+        return response.lines.isEmpty ? L10n.text("归奇，留下初爻", "Cast the first line") : L10n.text("再行三变", "Cast the next line")
     }
 
     private var yarrowCasting: some View {
@@ -417,29 +408,10 @@ struct OracleInteractionView: View {
         }.frame(maxWidth: .infinity)
     }
 
-    private func coin(at index: Int) -> some View {
-        let last = max(0, response.lines.count - 1)
-        let face = response.lines.isEmpty ? 2 : coinFaces[last][index]
-        return ZStack {
-            Circle().fill(LinearGradient(colors: [Color(red: 0.73, green: 0.61, blue: 0.39), Color(red: 0.58, green: 0.47, blue: 0.29)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            Circle().stroke(InkTheme.paper.opacity(0.5), lineWidth: 1).padding(5)
-            RoundedRectangle(cornerRadius: 1).fill(InkTheme.paper).frame(width: 13, height: 13)
-            VStack {
-                Text(face == 3 ? "乾" : "背").font(.system(size: 10, design: .serif))
-                Spacer()
-                Text(face == 3 ? "隆" : "钱").font(.system(size: 10, design: .serif))
-            }.padding(.vertical, 9).foregroundStyle(InkTheme.ink.opacity(0.7))
-        }.frame(width: 66, height: 66)
-            .shadow(color: InkTheme.ink.opacity(0.1), radius: 3, y: 3)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(response.lines.isEmpty ? L10n.text("铜钱", "Coin") : L10n.text("铜钱\(index + 1)，\(face == 3 ? "正面" : "背面")", "Coin \(index + 1), \(face == 3 ? "heads" : "tails")"))
-    }
-
-    private func tossCoins() {
-        guard !isManual, response.lines.count < 6, !tossing else { return }
+    private func castYarrowLine() {
+        guard isYarrow, response.lines.count < 6, !tossing else { return }
         tossing = true
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.48)) { coinTurns += 1 }
-        let value = isYarrow ? yarrowCasts[response.lines.count].value : coinFaces[response.lines.count].reduce(0, +)
+        let value = yarrowCasts[response.lines.count].value
         updateResponse { $0.lines.append(value) }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 80 : 480))
@@ -459,15 +431,11 @@ struct OracleInteractionView: View {
         }.padding(.trailing, 18).accessibilityHidden(true)
     }
 
-    private func lineName(_ value: Int) -> String {
-        switch value { case 6: L10n.text("老阴", "Old yin"); case 7: L10n.text("少阳", "Young yang"); case 8: L10n.text("少阴", "Young yin"); default: L10n.text("老阳", "Old yang") }
-    }
-
     private func lineDescription(_ value: Int) -> String {
         let isChanging = value == 6 || value == 9
         return L10n.text(
-            "这一爻为\(lineName(value))\(isChanging ? "，记作动爻。" : "，已为你记下。")",
-            "\(lineName(value))\(isChanging ? ", a changing line." : ". Line recorded.")"
+            "这一爻为\(LiuyaoPlugin.lineName(value))\(isChanging ? "，记作动爻。" : "，已为你记下。")",
+            "\(LiuyaoPlugin.lineName(value))\(isChanging ? ", a changing line." : ". Line recorded.")"
         )
     }
 
@@ -646,20 +614,23 @@ struct OracleInteractionView: View {
         }
     }
 
+    private func confirmationTitle(for request: OracleInteractionRequest) -> String {
+        if request.tarotClarification != nil { return L10n.text("确认补牌，继续解读", "Confirm clarifier and continue") }
+        return session.currentIndex + 1 == session.requests.count ? L10n.text("确认，听听解读", "Confirm and read") : L10n.text("确认，继续下一步", "Confirm and continue")
+    }
+
+    private func confirmResponse() {
+        guard !tossing, !flipping, !isCompleting, session.isValid(response, complete: true) else { return }
+        focusedNumber = nil
+        isCompleting = true
+        onComplete(response)
+    }
+
     private func footer(for request: OracleInteractionRequest) -> some View {
         let ready = !tossing && !flipping && session.isValid(response, complete: true)
         return VStack(spacing: 8) {
-            Button {
-                guard ready, !isCompleting else { return }
-                focusedNumber = nil
-                isCompleting = true
-                onComplete(response)
-            } label: {
-                if request.tarotClarification != nil {
-                    Text(L10n.text("确认补牌，继续解读", "Confirm clarifier and continue"))
-                } else {
-                    Text(session.currentIndex + 1 == session.requests.count ? L10n.text("确认，听听解读", "Confirm and read") : L10n.text("确认，继续下一步", "Confirm and continue"))
-                }
+            Button(action: confirmResponse) {
+                Text(confirmationTitle(for: request))
             }.buttonStyle(InkPrimaryButton()).disabled(!ready || isCompleting).opacity(ready ? 1 : 0.4)
                 .accessibilityIdentifier("confirmInteraction")
             Text(L10n.text("暂时离开也没关系，已留好的会替你保留。", "You can leave and return later. Your progress is saved."))

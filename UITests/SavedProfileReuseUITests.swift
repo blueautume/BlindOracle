@@ -53,6 +53,7 @@ final class SavedProfileReuseUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
             cast.tap()
         }
+        openCompletedCoinHexagram(in: app)
         let interaction = app.buttons["confirmInteraction"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: interaction)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
