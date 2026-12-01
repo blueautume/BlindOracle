@@ -1,11 +1,8 @@
 import SwiftUI
 
 private enum CoinTableColor {
-    static let text = Color(red: 244/255, green: 232/255, blue: 206/255)
-    static let secondary = Color(red: 196/255, green: 201/255, blue: 180/255)
     static let brass = Color(red: 228/255, green: 197/255, blue: 135/255)
-    static let line = Color(red: 207/255, green: 185/255, blue: 127/255)
-    static let rule = Color(red: 165/255, green: 173/255, blue: 135/255).opacity(0.18)
+    static let bronzeInk = Color(red: 121/255, green: 93/255, blue: 47/255)
     static let seal = Color(red: 161/255, green: 65/255, blue: 49/255)
     static let gold = LinearGradient(colors: [Color(red: 231/255, green: 211/255, blue: 163/255),
                                               Color(red: 211/255, green: 183/255, blue: 126/255)],
@@ -63,8 +60,7 @@ struct ThreeCoinCastingView: View {
                 .frame(maxWidth: 394)
                 .frame(minHeight: min(620, max(0, proxy.size.height - 20)))
                 .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(CoinTableColor.text)
-                .background(InkTheme.ink, in: RoundedRectangle(cornerRadius: 24))
+                .foregroundStyle(InkTheme.ink)
                 .padding(.horizontal, 10).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
@@ -92,7 +88,7 @@ struct ThreeCoinCastingView: View {
                 Text(L10n.text("听风者", "Wind Listener")).font(.system(.subheadline, design: .serif)).tracking(1.4)
                 Spacer(minLength: 6)
                 Text(L10n.text("六爻　/　铜钱法", "Six lines  /  Three coins"))
-                    .font(.caption2).foregroundStyle(CoinTableColor.secondary)
+                    .font(.caption2).foregroundStyle(InkTheme.secondary)
             }.frame(minHeight: 55)
             rule
         }.padding(.horizontal, 23)
@@ -113,7 +109,7 @@ struct ThreeCoinCastingView: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(reviewing ? "coinReviewTitle" : "coinCastTitle")
             Text(question).font(.system(.subheadline, design: .serif))
-                .lineSpacing(3).foregroundStyle(CoinTableColor.secondary)
+                .lineSpacing(3).foregroundStyle(InkTheme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 23).padding(.top, 18)
@@ -132,14 +128,14 @@ struct ThreeCoinCastingView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L10n.text("已得 \(lines.count) / 6 爻", "\(lines.count) / 6 lines"))
-                            .font(.caption.monospacedDigit()).foregroundStyle(CoinTableColor.brass)
+                            .font(.caption.monospacedDigit()).foregroundStyle(CoinTableColor.bronzeInk)
                             .accessibilityIdentifier("coinCastProgress")
                         Text(lastLineTitle).font(.system(.title3, design: .serif)).tracking(0.5)
                             .accessibilityIdentifier("coinLineTitle")
-                        Text(lastLineDetail).font(.caption).foregroundStyle(CoinTableColor.secondary)
+                        Text(lastLineDetail).font(.caption).foregroundStyle(InkTheme.secondary)
                     }
                     Spacer(minLength: 0)
-                    hexagram(lines, color: CoinTableColor.line).frame(width: 68)
+                    hexagram(lines, color: CoinTableColor.bronzeInk).frame(width: 68)
                 }.padding(.vertical, 15)
                 rule
                 if complete {
@@ -157,7 +153,7 @@ struct ThreeCoinCastingView: View {
                         .accessibilityIdentifier("castCoins")
                         .padding(.top, 17)
                 }
-                Text(actionHint).font(.caption2).foregroundStyle(CoinTableColor.secondary)
+                Text(actionHint).font(.caption2).foregroundStyle(InkTheme.secondary)
                     .padding(.top, 6)
             }
             .padding(.horizontal, 23).padding(.bottom, 17)
@@ -194,7 +190,7 @@ struct ThreeCoinCastingView: View {
         LiuyaoPlugin.lineName(value) + (changes(value) ? L10n.text("（动）", " · changing") : "")
     }
 
-    private var rule: some View { Rectangle().fill(CoinTableColor.rule).frame(height: 1) }
+    private var rule: some View { Rectangle().fill(InkTheme.line.opacity(0.8)).frame(height: 1) }
 
     private func hexagram(_ values: [Int], color: Color) -> some View {
         VStack(spacing: 5) {
@@ -215,7 +211,7 @@ struct ThreeCoinCastingView: View {
                             path.move(to: CGPoint(x: 0, y: 4))
                             path.addLine(to: CGPoint(x: geo.size.width, y: 4))
                         }
-                        .stroke(i == values.count ? CoinTableColor.brass.opacity(0.8) : CoinTableColor.secondary.opacity(0.22),
+                        .stroke(i == values.count ? CoinTableColor.bronzeInk.opacity(0.8) : InkTheme.secondary.opacity(0.22),
                                 style: StrokeStyle(lineWidth: 1, dash: i == values.count ? [3, 2] : []))
                     }.frame(height: 5)
                 }
@@ -235,7 +231,7 @@ struct ThreeCoinCastingView: View {
                 HStack(spacing: 14) {
                     figure(lines, changed: false)
                     if lines.contains(where: changes) {
-                        Text("→").font(.title2).foregroundStyle(CoinTableColor.brass).accessibilityHidden(true)
+                        Text("→").font(.title2).foregroundStyle(CoinTableColor.bronzeInk).accessibilityHidden(true)
                         figure(lines.map { changes($0) ? ($0 == 6 ? 7 : 8) : $0 }, changed: true)
                     }
                 }
@@ -253,7 +249,7 @@ struct ThreeCoinCastingView: View {
                         Spacer(minLength: 6)
                         Text("\(value) · " + lineTitle(value))
                     }
-                    .font(.caption).foregroundStyle(CoinTableColor.secondary).padding(.vertical, 5)
+                    .font(.caption).foregroundStyle(InkTheme.secondary).padding(.vertical, 5)
                     .accessibilityElement(children: .combine).accessibilityIdentifier("castLine-\(i)")
                     rule
                 }
@@ -269,8 +265,8 @@ struct ThreeCoinCastingView: View {
         let bits = values.enumerated().reduce(0) { $0 | (($1.element % 2) << $1.offset) }
         return VStack(spacing: 7) {
             Text(changed ? L10n.text("之卦", "Resulting") : L10n.text("本卦", "Original"))
-                .foregroundStyle(CoinTableColor.secondary).font(.caption)
-            hexagram(values, color: CoinTableColor.brass)
+                .foregroundStyle(InkTheme.secondary).font(.caption)
+            hexagram(values, color: CoinTableColor.bronzeInk)
             Text(NativeHexagrams.displayName(bits))
                 .font(.system(.headline, design: .serif)).multilineTextAlignment(.center)
                 .accessibilityIdentifier(changed ? "coinChangedName" : "coinOriginalName")
