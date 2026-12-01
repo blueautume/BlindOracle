@@ -302,6 +302,22 @@ final class OracleInteractionTests: XCTestCase {
         XCTAssertFalse(OracleInteractionPolicy.isValid(.init(requestID: request.id, numbers: [1], lines: [6, 7, 8, 9, 7, 7]), for: request, complete: true))
     }
 
+    func testCoinHexagramStrokesGrowFromEachSegmentsCenter() {
+        let bounds = CGRect(x: 0, y: 0, width: 68, height: 5)
+        func segment(_ x: CGFloat, _ width: CGFloat) -> CGRect {
+            CGRect(x: x, y: 0, width: width, height: 5)
+        }
+        for isYin in [false, true] {
+            XCTAssertTrue(CoinHexagramStroke.segments(in: bounds, isYin: isYin, progress: 0).isEmpty)
+        }
+        XCTAssertEqual(CoinHexagramStroke.segments(in: bounds, isYin: false, progress: 0.5), [segment(17, 34)])
+        XCTAssertEqual(CoinHexagramStroke.segments(in: bounds, isYin: false, progress: 1), [bounds])
+        XCTAssertEqual(CoinHexagramStroke.segments(in: bounds, isYin: true, progress: 0.5),
+                       [segment(7.375, 14.75), segment(45.875, 14.75)])
+        XCTAssertEqual(CoinHexagramStroke.segments(in: bounds, isYin: true, progress: 1),
+                       [segment(0, 29.5), segment(38.5, 29.5)])
+    }
+
     func testThreeCoinTrayKeepsEveryProjectedCoinInsideTheInnerRim() {
         let directions = (0..<64).map { step in
             let angle = CGFloat(step) * 2 * .pi / 64

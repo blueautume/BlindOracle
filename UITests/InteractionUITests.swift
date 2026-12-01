@@ -357,6 +357,21 @@ final class InteractionUITests: XCTestCase {
         let progress = app.staticTexts["coinCastProgress"]
         let lineTitle = app.staticTexts["coinLineTitle"]
         let viewHexagram = app.buttons["viewCoinHexagram"]
+        let hint = app.staticTexts["coinCastHint"]
+
+        @MainActor func expectCastingLayout(action: XCUIElement, line: UInt = #line) {
+            let title = app.descendants(matching: .any).matching(identifier: "coinCastTitle").firstMatch
+            let viewport = app.scrollViews["interactionScroll"].frame.intersection(app.frame)
+            var previousBottom = viewport.minY
+            for element in [title, app.images["coinTray"], progress, lineTitle, hint, action] {
+                XCTAssertTrue(element.exists, element.identifier, line: line)
+                let frame = element.frame
+                XCTAssertGreaterThan(frame.height, 0, element.identifier, line: line)
+                XCTAssertGreaterThanOrEqual(frame.minY + 1, previousBottom, element.identifier, line: line)
+                previousBottom = frame.maxY
+            }
+            XCTAssertLessThanOrEqual(previousBottom, viewport.maxY + 1, action.identifier, line: line)
+        }
 
         @MainActor func expectCount(_ count: Int, line: UInt = #line) {
             let expected = NSPredicate(format: "label == %@", "已得 \(count) / 6 爻")
@@ -372,9 +387,13 @@ final class InteractionUITests: XCTestCase {
 
         XCTAssertTrue(cast.waitForExistence(timeout: 15))
         expectCount(0)
+        XCTAssertFalse(app.staticTexts["听风者"].exists)
+        expectCastingLayout(action: cast)
         capture("bronze-coins-ready", in: app)
         cast.press(forDuration: 1.1)
         expectCount(1)
+        expectCastingLayout(action: cast)
+        XCTAssertTrue(hint.label.contains("下一掷记入二爻"), hint.label)
         XCTAssertTrue(lineTitle.waitForExistence(timeout: 5))
         let firstLine = lineTitle.label
         XCTAssertFalse(firstLine.isEmpty)
@@ -397,10 +416,12 @@ final class InteractionUITests: XCTestCase {
         }
         XCTAssertFalse(cast.exists)
         XCTAssertTrue(viewHexagram.isHittable)
+        expectCastingLayout(action: viewHexagram)
         capture("bronze-coins-complete", in: app)
         openCompletedCoinHexagram(in: app)
         let reviewTitle = app.staticTexts["coinReviewTitle"]
         XCTAssertEqual(reviewTitle.label, "六爻成卦")
+        XCTAssertFalse(app.staticTexts["听风者"].exists)
         let original = app.staticTexts["coinOriginalName"]
         XCTAssertTrue(original.exists)
         XCTAssertFalse(original.label.isEmpty)

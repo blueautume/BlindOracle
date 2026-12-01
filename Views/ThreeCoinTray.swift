@@ -150,7 +150,10 @@ struct ThreeCoinTray: View {
         GeometryReader { geometry in
             let layout = ThreeCoinTrayLayout(size: geometry.size)
             ZStack {
-                lacquerTray
+                trayShadow(in: layout)
+                // The lower copper lip extends just past the nominal stage height.
+                lacquerTray(in: layout)
+                    .padding(.bottom, -2 * layout.unit)
                 TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !isTossing || reduceMotion)) { clock in
                     ZStack {
                         ForEach(0..<3) { index in
@@ -244,16 +247,30 @@ struct ThreeCoinTray: View {
         return Image(decorative: tile, scale: 1).interpolation(.none)
     }()
 
-    private var lacquerTray: some View {
-        Canvas { context, size in
-            let layout = ThreeCoinTrayLayout(size: size)
+    private func trayShadow(in layout: ThreeCoinTrayLayout) -> some View {
+        let outer = layout.outerBounds, u = layout.unit
+        let shadow = Self.color(0x06130F)
+        // The penumbra fades to transparent on an ellipse extending beyond the stage.
+        // Keeping it separate from the rim's raster surface lets it blend into the paper.
+        return Ellipse()
+            .fill(EllipticalGradient(stops: [
+                .init(color: shadow.opacity(0.40), location: 0),
+                .init(color: shadow.opacity(0.34), location: 0.80),
+                .init(color: shadow.opacity(0.25), location: 0.87),
+                .init(color: shadow.opacity(0.085), location: 0.94),
+                .init(color: .clear, location: 1)
+            ], endRadiusFraction: 0.5))
+            .frame(width: outer.width + 22 * u, height: outer.height + 28 * u)
+            .position(x: outer.midX, y: outer.midY + 10 * u)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func lacquerTray(in layout: ThreeCoinTrayLayout) -> some View {
+        Canvas { context, _ in
             let u = layout.unit, outer = layout.outerBounds, inner = layout.innerBounds
             guard u > 0 else { return }
             let path = Path(ellipseIn: outer)
-            var shadow = context
-            shadow.addFilter(.blur(radius: 9 * u))
-            shadow.fill(Path(ellipseIn: outer.insetBy(dx: 6 * u, dy: 6 * u).offsetBy(dx: 0, dy: 15 * u)),
-                        with: .color(Self.color(0x06130F).opacity(0.94)))
             for (offset, shade) in [(8.0, 0x3E3D2C), (6.0, 0x534A33), (3.0, 0x3D3A2A)] {
                 context.fill(Path(ellipseIn: outer.offsetBy(dx: 0, dy: offset * u)), with: .color(Self.color(shade)))
             }
