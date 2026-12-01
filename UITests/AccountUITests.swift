@@ -168,7 +168,7 @@ final class AccountUITests: XCTestCase {
         }
     }
 
-    @MainActor func testTokenHistoryLayoutGroupsCreditsAndScrollsToOlderReceipts() {
+    @MainActor func testTokenHistoryListsCreditsChronologicallyAndScrollsToOlderReceipts() throws {
         continueAfterFailure = false
         let app = launch(["--ui-testing-reset", "--ui-testing-token-history-layout"])
         let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
@@ -180,18 +180,29 @@ final class AccountUITests: XCTestCase {
         let navigation = app.navigationBars["Token记录"]
         XCTAssertTrue(navigation.waitForExistence(timeout: 5))
 
-        let months = app.descendants(matching: .any).matching(identifier: "receiptMonthHeading")
-        let december = months.matching(NSPredicate(format: "label == %@", "2026年12月")).firstMatch
-        let november = months.matching(NSPredicate(format: "label == %@", "2026年11月")).firstMatch
-        let newest = element("tokenReceipt-00000000-0000-0000-0000-000000000101", in: app)
-        XCTAssertTrue(newest.waitForExistence(timeout: 5))
-        XCTAssertTrue(december.exists)
-        XCTAssertTrue(november.exists)
-        XCTAssertTrue(newest.label.contains("邀请好友 · W8MW 获赠"), newest.label)
-        XCTAssertTrue(newest.label.contains("1,250,000"), newest.label)
-        XCTAssertLessThanOrEqual(december.frame.maxY, newest.frame.minY + 1)
-        XCTAssertLessThanOrEqual(newest.frame.maxY, november.frame.minY + 1)
-        capture("token-history-layout", app: app)
+        let expected = [(101, "邀请好友 · W8MW 获赠", "1,250,000", "2026-12-01T13:20:00Z"),
+                        (102, "购买补充额度", "800,000", "2026-12-01T12:05:00Z"),
+                        (103, "运营赠送", "240,000", "2026-11-29T14:20:00Z")]
+        var frames: [CGRect] = []
+        for (id, title, amount, timestamp) in expected {
+            let row = element("tokenReceipt-00000000-0000-0000-0000-000000000\(id)", in: app)
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            let date = try Date.ISO8601FormatStyle().parse(timestamp)
+            let day = date.formatted(.dateTime.year().month(.abbreviated).day().locale(Locale(identifier: "zh-Hans")))
+            XCTAssertTrue(row.label.contains(title), row.label)
+            XCTAssertTrue(row.label.contains(amount), row.label)
+            XCTAssertTrue(row.label.contains(day), row.label)
+            frames.append(row.frame)
+        }
+        XCTAssertFalse(element("receiptMonthHeading", in: app).exists)
+        XCTAssertFalse(app.staticTexts["2026年12月"].exists)
+        XCTAssertFalse(app.staticTexts["2026年11月"].exists)
+        let sameMonthGap = frames[1].minY - frames[0].maxY
+        let crossMonthGap = frames[2].minY - frames[1].maxY
+        XCTAssertGreaterThanOrEqual(sameMonthGap, -1)
+        XCTAssertGreaterThanOrEqual(crossMonthGap, -1)
+        XCTAssertEqual(crossMonthGap, sameMonthGap, accuracy: 2)
+        capture("token-history-flat", app: app)
 
         let oldest = element("tokenReceipt-00000000-0000-0000-0000-000000000112", in: app)
         for _ in 0..<8 where !oldest.isHittable { app.swipeUp() }

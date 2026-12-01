@@ -16,20 +16,6 @@ struct TokenReceiptsView: View {
     @State private var scrollTarget: UUID?
     @State private var refreshID = UUID()
 
-    private struct ReceiptMonth: Identifiable {
-        let start: Date?
-        let receipts: [TokenReceipt]
-        var id: Date? { start }
-    }
-
-    private var months: [ReceiptMonth] {
-        let groups = Dictionary(grouping: receipts) { receipt in
-            receipt.date.flatMap { calendar.dateInterval(of: .month, for: $0)?.start }
-        }
-        return groups.map { ReceiptMonth(start: $0.key, receipts: $0.value) }
-            .sorted { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) }
-    }
-
     private var dateStyle: Date.FormatStyle {
         Date.FormatStyle(locale: AppLanguage.current.locale, calendar: calendar, timeZone: calendar.timeZone)
     }
@@ -41,14 +27,8 @@ struct TokenReceiptsView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(months) { month in
-                                Section {
-                                    ForEach(month.receipts) { receipt in
-                                        row(receipt).id(receipt.id)
-                                    }
-                                } header: {
-                                    monthHeading(month.start)
-                                }
+                            ForEach(receipts) { receipt in
+                                row(receipt).id(receipt.id)
                             }
                             if let errorText {
                                 VStack(spacing: 10) {
@@ -68,7 +48,7 @@ struct TokenReceiptsView: View {
                             }
                         }
                         .padding(.horizontal, 26)
-                        .padding(.top, 4).padding(.bottom, 28)
+                        .padding(.top, 12).padding(.bottom, 28)
                         .frame(maxWidth: 600).frame(maxWidth: .infinity)
                     }
                     .onChange(of: scrollTarget) { _, id in
@@ -89,21 +69,6 @@ struct TokenReceiptsView: View {
                   gift.accountID == UUID(uuidString: accountID) else { return }
             refreshID = UUID()
         }
-    }
-
-    private func monthHeading(_ start: Date?) -> some View {
-        HStack(spacing: 14) {
-            Text(start?.formatted(dateStyle.year().month(.wide)) ?? L10n.text("日期未知", "Unknown date"))
-                .font(.system(.title3, design: .serif, weight: .medium))
-                .foregroundStyle(InkTheme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(1)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("receiptMonthHeading")
-            Rectangle().fill(InkTheme.line.opacity(0.65))
-                .frame(height: 0.5).accessibilityHidden(true)
-        }
-        .padding(.top, 22).padding(.bottom, 6)
     }
 
     private func row(_ receipt: TokenReceipt) -> some View {
@@ -129,9 +94,8 @@ struct TokenReceiptsView: View {
                 }
             }
             if let date = receipt.date {
-                Text(date.formatted(dateStyle.month(.abbreviated).day().hour().minute()))
+                Text(date.formatted(dateStyle.year().month(.abbreviated).day().hour().minute()))
                     .font(.footnote).foregroundStyle(InkTheme.secondary)
-                    .accessibilityLabel(date.formatted(dateStyle.year().month().day().hour().minute()))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
