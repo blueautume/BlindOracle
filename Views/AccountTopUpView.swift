@@ -81,14 +81,7 @@ struct AccountTopUpView: View {
         }
         .navigationBarTitleDisplayMode(.inline).tint(InkTheme.cinnabar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(InkTheme.ink)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("关闭", "Close")).accessibilityIdentifier("closeTopUp")
-            }
+            SheetCloseToolbarItem(identifier: "closeTopUp") { dismiss() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { purchaseFooter }
         .onChange(of: purchases.lastCreditedTransactionID) { _, _ in dismiss() }

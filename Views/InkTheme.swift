@@ -14,6 +14,24 @@ enum InkTheme {
     }
 }
 
+struct SheetCloseToolbarItem: ToolbarContent {
+    let identifier: String
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: action) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(InkTheme.ink)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("关闭", "Close"))
+            .accessibilityIdentifier(identifier)
+        }
+    }
+}
+
 struct PaperBackground: View {
     var body: some View {
         InkTheme.paper.overlay {

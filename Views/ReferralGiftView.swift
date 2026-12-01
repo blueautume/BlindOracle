@@ -52,14 +52,7 @@ struct ReferralGiftView: View {
             .navigationTitle(L10n.text("邀请赠额", "Invitation allowance"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(InkTheme.ink).frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.text("关闭", "Close")).accessibilityIdentifier("closeReferral")
-                }
+                SheetCloseToolbarItem(identifier: "closeReferral") { dismiss() }
             }
         }
         .tint(InkTheme.cinnabar)

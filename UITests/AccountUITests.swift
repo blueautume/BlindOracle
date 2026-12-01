@@ -129,6 +129,45 @@ final class AccountUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["remainingQuotaPercentage"].label, "剩余 100%")
     }
 
+    @MainActor func testUsageSheetsShareTrailingCloseButton() {
+        continueAfterFailure = false
+        let app = launch(["--ui-testing-reset"])
+        let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
+        XCTAssertTrue(data.waitForExistence(timeout: 15)); data.tap()
+        let usage = app.buttons["usageEntry"]
+        XCTAssertTrue(usage.waitForExistence(timeout: 5)); usage.tap()
+
+        let sheets = [(app.buttons["topUpEntry"], "closeTopUp", "top-up"),
+                      (app.buttons["referralEntry"], "closeReferral", "referral"),
+                      (app.staticTexts["remainingQuotaPercentage"], "closeTokenReceipts", "token-history")]
+        var firstCloseSize: CGSize?
+        for (entry, identifier, screenshot) in sheets {
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+            let bar = app.navigationBars.containing(.button, identifier: identifier).firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), identifier)
+            let close = bar.buttons[identifier]
+            XCTAssertEqual(close.label, "关闭")
+            XCTAssertTrue(close.isHittable, identifier)
+
+            let frame = close.frame
+            let navigation = bar.frame
+            XCTAssertTrue(navigation.insetBy(dx: -1, dy: -1).contains(CGPoint(x: frame.midX, y: frame.midY)), identifier)
+            XCTAssertLessThanOrEqual(navigation.maxX - frame.midX, navigation.height * 1.5, identifier)
+            if let firstCloseSize {
+                // Sheet detents can slightly scale the same system toolbar control.
+                XCTAssertEqual(frame.width, firstCloseSize.width, accuracy: max(3, firstCloseSize.width * 0.12), identifier)
+                XCTAssertEqual(frame.height, firstCloseSize.height, accuracy: max(3, firstCloseSize.height * 0.12), identifier)
+            } else {
+                firstCloseSize = frame.size
+            }
+            capture("usage-\(screenshot)-close-button", app: app)
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5), identifier)
+            XCTAssertTrue(app.navigationBars["使用情况"].waitForExistence(timeout: 5))
+        }
+    }
+
     @MainActor private func openInvitation(_ options: [String] = []) -> XCUIApplication {
         let app = launch(["--ui-testing-reset"] + options)
         let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch

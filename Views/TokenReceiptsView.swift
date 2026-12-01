@@ -50,10 +50,7 @@ struct TokenReceiptsView: View {
             }
             .navigationTitle(L10n.text("Token记录", "Token history")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel(L10n.text("关闭", "Close")).accessibilityIdentifier("closeTokenReceipts")
-                }
+                SheetCloseToolbarItem(identifier: "closeTokenReceipts") { dismiss() }
             }
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
