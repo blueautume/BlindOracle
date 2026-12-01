@@ -1,4 +1,5 @@
 import XCTest
+import notify
 
 final class AccountUITests: XCTestCase {
     @MainActor private func launch(_ extra: [String] = []) -> XCUIApplication {
@@ -168,18 +169,22 @@ final class AccountUITests: XCTestCase {
         }
     }
 
-    @MainActor func testTokenHistoryListsCreditsChronologicallyAndScrollsToOlderReceipts() throws {
-        continueAfterFailure = false
-        let app = launch(["--ui-testing-reset", "--ui-testing-token-history-layout"])
+    @MainActor private func openTokenHistory(_ fixture: String) -> XCUIApplication {
+        let app = launch(["--ui-testing-reset", fixture])
         let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
         XCTAssertTrue(data.waitForExistence(timeout: 15)); data.tap()
         let usage = app.buttons["usageEntry"]
         XCTAssertTrue(usage.waitForExistence(timeout: 5)); usage.tap()
         let balance = app.staticTexts["remainingQuotaPercentage"]
         XCTAssertTrue(balance.waitForExistence(timeout: 5)); balance.tap()
-        let navigation = app.navigationBars["Token记录"]
-        XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Token记录"].waitForExistence(timeout: 5))
+        return app
+    }
 
+    @MainActor func testTokenHistoryListsCreditsChronologicallyAndScrollsToOlderReceipts() throws {
+        continueAfterFailure = false
+        let app = openTokenHistory("--ui-testing-token-history-layout")
+        let navigation = app.navigationBars["Token记录"]
         let expected = [(101, "邀请好友 · W8MW 获赠", "1,250,000", "2026-12-01T13:20:00Z"),
                         (102, "购买补充额度", "800,000", "2026-12-01T12:05:00Z"),
                         (103, "运营赠送", "240,000", "2026-11-29T14:20:00Z")]
@@ -212,6 +217,62 @@ final class AccountUITests: XCTestCase {
         let close = navigation.buttons["closeTokenReceipts"]
         XCTAssertTrue(close.isHittable); close.tap()
         XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["使用情况"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testTokenHistoryRefreshPreservesRowsAndRetriesFirstPage() {
+        continueAfterFailure = false
+        let app = openTokenHistory("--ui-testing-token-history-refresh")
+        let scroll = app.scrollViews["tokenHistoryScroll"]
+        let original = element("tokenReceipt-00000000-0000-0000-0000-000000000101", in: app)
+        let previousPage = element("tokenReceipt-00000000-0000-0000-0000-000000000104", in: app)
+        let afterRetry = element("tokenReceipt-00000000-0000-0000-0000-000000000201", in: app)
+        let afterSecondPull = element("tokenReceipt-00000000-0000-0000-0000-000000000202", in: app)
+        let retry = app.buttons["tokenHistoryRetry"]
+        let inlineLoading = element("tokenHistoryLoading", in: app)
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertTrue(previousPage.waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll.exists)
+
+        @MainActor func pullToRefresh() {
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+            start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.12)
+        }
+
+        @MainActor func inspectPendingPull(_ request: Int, keeping first: XCUIElement, awaiting newRow: XCUIElement) {
+            let name = "com.lihao.BlindOracle.uitest.receipt-refresh.\(request)"
+            let pending = XCTDarwinNotificationExpectation(notificationName: name + ".pending")
+            defer { notify_post(name + ".resume") }
+            pullToRefresh()
+            XCTAssertEqual(XCTWaiter.wait(for: [pending], timeout: 5), .completed)
+            XCTAssertTrue(first.isHittable)
+            XCTAssertTrue(original.isHittable)
+            XCTAssertFalse(inlineLoading.exists)
+            XCTAssertLessThanOrEqual(scroll.activityIndicators.count, 1)
+            XCTAssertFalse(retry.exists)
+            XCTAssertFalse(newRow.exists)
+            if request == 2 { capture("token-history-refresh-keeps-rows", app: app) }
+        }
+
+        inspectPendingPull(2, keeping: previousPage, awaiting: afterRetry)
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertTrue(original.isHittable)
+        XCTAssertTrue(previousPage.exists)
+        XCTAssertFalse(afterRetry.exists)
+        reveal(retry, app: app)
+        retry.tap()
+        XCTAssertTrue(afterRetry.waitForExistence(timeout: 8))
+        XCTAssertTrue(afterRetry.label.contains("210,000"), afterRetry.label)
+        XCTAssertFalse(retry.exists)
+
+        inspectPendingPull(4, keeping: afterRetry, awaiting: afterSecondPull)
+        XCTAssertTrue(afterSecondPull.waitForExistence(timeout: 12))
+        XCTAssertTrue(afterSecondPull.label.contains("920,000"), afterSecondPull.label)
+        XCTAssertTrue(afterRetry.exists)
+        XCTAssertTrue(original.exists)
+        XCTAssertFalse(retry.exists)
+        app.buttons["closeTokenReceipts"].tap()
         XCTAssertTrue(app.navigationBars["使用情况"].waitForExistence(timeout: 5))
     }
 

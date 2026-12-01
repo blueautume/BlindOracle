@@ -1,6 +1,9 @@
 import Foundation
 import Combine
 import AuthenticationServices
+#if DEBUG
+import notify
+#endif
 
 struct AppleSignInAttempt: Sendable {
     let challenge: AppleLoginChallenge
@@ -37,6 +40,25 @@ enum AccountAccessState: Equatable {
     private var fixtureInviter: String?
     private var fixtureRewardAmount: Int?
     private var fixtureReceiptAmount = 500_000
+    private var fixtureReceiptFirstPageRequests = 0
+
+    private func pauseForReceiptInspection(_ request: Int) async throws {
+        let name = "com.lihao.BlindOracle.uitest.receipt-refresh.\(request)"
+        var token: Int32 = 0
+        guard notify_register_check(name + ".resume", &token) == 0 else { throw AccountAPIError.unavailable }
+        defer { notify_cancel(token) }
+        var released: Int32 = 0
+        // The first check clears the registration's initial notification.
+        notify_check(token, &released)
+        notify_post(name + ".pending")
+        let deadline = ContinuousClock.now + .seconds(90)
+        while ContinuousClock.now < deadline {
+            guard notify_check(token, &released) == 0 else { throw AccountAPIError.unavailable }
+            if released != 0 { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw AccountAPIError.unavailable
+    }
     #endif
     init(api: AccountAPI = AccountAPI(), sessions: AccountSessionManager = .shared,
          localDataVault: LocalVault = .shared, localDataErasure: (@MainActor () async throws -> Void)? = nil) {
@@ -384,7 +406,8 @@ enum AccountAccessState: Equatable {
     func receipts(page: Int, for accountID: String) async throws -> TokenReceiptPage {
         #if DEBUG
         if debugUIFixture && accountID == user?.id {
-            if ProcessInfo.processInfo.arguments.contains("--ui-testing-token-history-layout") {
+            let refreshFixture = ProcessInfo.processInfo.arguments.contains("--ui-testing-token-history-refresh")
+            if refreshFixture || ProcessInfo.processInfo.arguments.contains("--ui-testing-token-history-layout") {
                 let samples: [(date: String, source: String, peer: String?, amount: Int)] = [
                     ("2026-12-01T13:20:00Z", "referrer", "W8MW", 1_250_000),
                     ("2026-12-01T12:05:00Z", "purchase", nil, 800_000),
@@ -399,17 +422,34 @@ enum AccountAccessState: Equatable {
                     ("2026-11-06T11:25:00Z", "purchase", nil, 1_000_000),
                     ("2026-11-02T12:00:00Z", "welcome", nil, 300_000)
                 ]
-                let pageSize = 7
+                let total = refreshFixture ? 4 : samples.count
+                let pageSize = refreshFixture ? 3 : 7
                 let first = (page - 1) * pageSize
-                guard samples.indices.contains(first) else { return TokenReceiptPage(next: nil, results: []) }
-                let last = min(first + pageSize, samples.count)
-                let entries = (first..<last).map { index in
+                guard (0..<total).contains(first) else { return TokenReceiptPage(next: nil, results: []) }
+                let last = min(first + pageSize, total)
+                var entries = (first..<last).map { index in
                     let sample = samples[index]
                     let id = String(format: "00000000-0000-0000-0000-%012d", index + 101)
                     return TokenReceipt(id: UUID(uuidString: id)!, source: sample.source, peerHint: sample.peer,
                                         amount: sample.amount, createdAt: sample.date)
                 }
-                return TokenReceiptPage(next: last < samples.count ? "wallet/receipts/?page=2" : nil, results: entries)
+                if refreshFixture && page == 1 {
+                    fixtureReceiptFirstPageRequests += 1
+                    let request = fixtureReceiptFirstPageRequests
+                    if request == 2 || request == 4 { try await pauseForReceiptInspection(request) }
+                    if request == 2 { throw AccountAPIError.unavailable }
+                    if request >= 3 {
+                        entries.insert(TokenReceipt(id: UUID(uuidString: "00000000-0000-0000-0000-000000000201")!,
+                                                    source: "operations", peerHint: nil, amount: 210_000,
+                                                    createdAt: "2026-12-02T12:00:00Z"), at: 0)
+                    }
+                    if request >= 4 {
+                        entries.insert(TokenReceipt(id: UUID(uuidString: "00000000-0000-0000-0000-000000000202")!,
+                                                    source: "purchase", peerHint: nil, amount: 920_000,
+                                                    createdAt: "2026-12-03T12:00:00Z"), at: 0)
+                    }
+                }
+                return TokenReceiptPage(next: last < total ? "wallet/receipts/?page=2" : nil, results: entries)
             }
             var entries = [TokenReceipt(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
                                         source: "welcome", peerHint: nil, amount: 300_000, createdAt: "2026-10-18T10:21:00Z")]
