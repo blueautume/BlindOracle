@@ -52,19 +52,31 @@ struct ThreeCoinCastingView: View {
     var body: some View {
         GeometryReader { proxy in
             let inset = min(32, max(14, proxy.size.height * 0.04))
-            let pageHeight = min(840, max(0, proxy.size.height - inset * 2))
-            ScrollView {
-                Group {
-                    if reviewing { review } else { casting }
+            VStack(spacing: 0) {
+                GeometryReader { viewport in
+                    ScrollView {
+                        Group {
+                            if reviewing { review } else { casting }
+                        }
+                        .frame(maxWidth: 394, minHeight: viewport.size.height, alignment: .top)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .accessibilityIdentifier("interactionScroll")
+                    .id(reviewing)
                 }
-                .frame(maxWidth: 394, minHeight: pageHeight, alignment: .top)
-                .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(InkTheme.ink)
-                .padding(.horizontal, 10).padding(.vertical, inset)
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                footer
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 23)
+                    .frame(maxWidth: 394)
+                    .padding(.horizontal, 10)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .accessibilityIdentifier("interactionScroll")
+            .frame(maxHeight: 840)
+            .padding(.vertical, inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(InkTheme.ink)
         }
         .task(id: pendingIndex) {
             guard let index = pendingIndex else { return }
@@ -126,31 +138,46 @@ struct ThreeCoinCastingView: View {
             }
             .padding(.horizontal, 23)
             Spacer(minLength: 20)
-            VStack(spacing: 8) {
-                Text(actionHint).font(.caption).foregroundStyle(InkTheme.secondary)
-                    .accessibilityIdentifier("coinCastHint")
-                if complete {
-                    Button(L10n.text("查看成卦", "View hexagram")) { reviewing = true }
-                        .buttonStyle(CoinTableButtonStyle()).accessibilityIdentifier("viewCoinHexagram")
-                } else {
-                    Button {
-                        guard pendingIndex == nil, lines.count < 6 else { return }
-                        pendingIndex = lines.count
-                    } label: { Text(actionTitle) }
-                        .buttonStyle(CoinTableButtonStyle(onPress: { gathering = $0 }))
-                        .disabled(pendingIndex != nil)
-                        .accessibilityHint(L10n.text("轻点也可投掷。", "You can also tap to toss."))
-                        .accessibilityIdentifier("castCoins")
-                }
-            }
-            .padding(.horizontal, 23)
         }
     }
 
+    private var footer: some View {
+        VStack(spacing: 8) {
+            if !reviewing {
+                Text(actionHint).font(.caption).foregroundStyle(InkTheme.secondary)
+                    .accessibilityIdentifier("coinCastHint")
+            }
+            Button(action: performPrimaryAction) {
+                ZStack {
+                    // Reserve the longest casting label's wrapped height at larger text sizes.
+                    Text(holdToTossTitle).hidden()
+                    Text(actionTitle)
+                }
+            }
+            .buttonStyle(CoinTableButtonStyle(onPress: { if !complete { gathering = $0 } }))
+            .disabled(pendingIndex != nil || isCompleting)
+            .accessibilityLabel(actionTitle)
+            .accessibilityHint(complete ? "" : L10n.text("轻点也可投掷。", "You can also tap to toss."))
+            .accessibilityIdentifier(reviewing ? "confirmInteraction" : (complete ? "viewCoinHexagram" : "castCoins"))
+        }
+    }
+
+    private func performPrimaryAction() {
+        if reviewing { onConfirm() }
+        else if complete { reviewing = true }
+        else if pendingIndex == nil { pendingIndex = lines.count }
+    }
+
+    private var holdToTossTitle: String {
+        L10n.text("按住聚钱，松手掷出", "Hold to gather, release to toss")
+    }
+
     private var actionTitle: String {
+        if reviewing { return confirmTitle }
+        if complete { return L10n.text("查看成卦", "View hexagram") }
         if pendingIndex != nil { return L10n.text("铜钱落案中…", "Coins in flight…") }
         if gathering { return L10n.text("松手掷出", "Release to toss") }
-        return lines.isEmpty ? L10n.text("按住聚钱，松手掷出", "Hold to gather, release to toss") : L10n.text("再掷三钱", "Toss again")
+        return lines.isEmpty ? holdToTossTitle : L10n.text("再掷三钱", "Toss again")
     }
 
     private var actionHint: String {
@@ -210,10 +237,8 @@ struct ThreeCoinCastingView: View {
                     rule
                 }
                 Spacer(minLength: 15)
-                Button(confirmTitle, action: onConfirm).buttonStyle(CoinTableButtonStyle())
-                    .disabled(isCompleting).accessibilityIdentifier("confirmInteraction")
             }
-            .padding(.horizontal, 23).padding(.bottom, 17)
+            .padding(.horizontal, 23)
         }
     }
 

@@ -361,16 +361,19 @@ final class InteractionUITests: XCTestCase {
 
         @MainActor func expectCastingLayout(action: XCUIElement, line: UInt = #line) {
             let title = app.descendants(matching: .any).matching(identifier: "coinCastTitle").firstMatch
-            let viewport = app.scrollViews["interactionScroll"].frame.intersection(app.frame)
+            let screen = app.frame
+            let viewport = app.scrollViews["interactionScroll"].frame.intersection(screen)
             var previousBottom = viewport.minY
             for element in [title, app.images["coinTray"], progress, lineTitle, hint, action] {
                 XCTAssertTrue(element.exists, element.identifier, line: line)
                 let frame = element.frame
                 XCTAssertGreaterThan(frame.height, 0, element.identifier, line: line)
+                XCTAssertTrue(screen.insetBy(dx: -1, dy: -1).contains(frame), element.identifier, line: line)
                 XCTAssertGreaterThanOrEqual(frame.minY + 1, previousBottom, element.identifier, line: line)
                 previousBottom = frame.maxY
             }
-            XCTAssertLessThanOrEqual(previousBottom, viewport.maxY + 1, action.identifier, line: line)
+            XCTAssertLessThanOrEqual(lineTitle.frame.maxY, viewport.maxY + 1, line: line)
+            XCTAssertGreaterThanOrEqual(action.frame.minY + 1, viewport.maxY, action.identifier, line: line)
         }
 
         @MainActor func expectCount(_ count: Int, line: UInt = #line) {
@@ -389,10 +392,22 @@ final class InteractionUITests: XCTestCase {
         expectCount(0)
         XCTAssertFalse(app.staticTexts["听风者"].exists)
         expectCastingLayout(action: cast)
+        let initialActionFrame = cast.frame
+
+        @MainActor func expectFixedAction(_ action: XCUIElement, line: UInt = #line) {
+            XCTAssertTrue(action.isHittable, action.identifier, line: line)
+            let frame = action.frame
+            XCTAssertEqual(frame.minX, initialActionFrame.minX, accuracy: 1, action.identifier, line: line)
+            XCTAssertEqual(frame.minY, initialActionFrame.minY, accuracy: 1, action.identifier, line: line)
+            XCTAssertEqual(frame.width, initialActionFrame.width, accuracy: 1, action.identifier, line: line)
+            XCTAssertEqual(frame.height, initialActionFrame.height, accuracy: 1, action.identifier, line: line)
+        }
+
         capture("bronze-coins-ready", in: app)
         cast.press(forDuration: 1.1)
         expectCount(1)
         expectCastingLayout(action: cast)
+        expectFixedAction(cast)
         XCTAssertTrue(hint.label.contains("下一掷记入二爻"), hint.label)
         XCTAssertTrue(lineTitle.waitForExistence(timeout: 5))
         let firstLine = lineTitle.label
@@ -408,6 +423,7 @@ final class InteractionUITests: XCTestCase {
         resume.tap()
         XCTAssertTrue(cast.waitForExistence(timeout: 10))
         expectCount(1)
+        expectFixedAction(cast)
         XCTAssertEqual(lineTitle.label, firstLine)
 
         for count in 2...6 {
@@ -417,8 +433,10 @@ final class InteractionUITests: XCTestCase {
         XCTAssertFalse(cast.exists)
         XCTAssertTrue(viewHexagram.isHittable)
         expectCastingLayout(action: viewHexagram)
+        expectFixedAction(viewHexagram)
         capture("bronze-coins-complete", in: app)
         openCompletedCoinHexagram(in: app)
+        expectFixedAction(confirm)
         let reviewTitle = app.staticTexts["coinReviewTitle"]
         XCTAssertEqual(reviewTitle.label, "六爻成卦")
         XCTAssertFalse(app.staticTexts["听风者"].exists)
@@ -439,8 +457,6 @@ final class InteractionUITests: XCTestCase {
         XCTAssertTrue(firstLine.contains(lineNames[0]))
         XCTAssertEqual(hasChangedHexagram, lineNames.contains("老阴") || lineNames.contains("老阳"))
         waitUntilEnabled(confirm)
-        for _ in 0..<5 where !confirm.isHittable { app.swipeUp() }
-        XCTAssertTrue(confirm.isHittable)
         capture("bronze-coins-hexagram-details", in: app)
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
