@@ -120,7 +120,9 @@ struct ThreeCoinCastingView: View {
                 }
                 Spacer(minLength: 0)
                 CoinHexagram(values: lines, color: CoinTableColor.bronzeInk, animatesNewLines: true)
-                    .frame(width: 68)
+                    .containerRelativeFrame(.horizontal) { width, _ in
+                        min(120, width * 0.32)
+                    }
             }
             .padding(.horizontal, 23)
             Spacer(minLength: 20)
