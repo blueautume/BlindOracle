@@ -384,6 +384,33 @@ enum AccountAccessState: Equatable {
     func receipts(page: Int, for accountID: String) async throws -> TokenReceiptPage {
         #if DEBUG
         if debugUIFixture && accountID == user?.id {
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-token-history-layout") {
+                let samples: [(date: String, source: String, peer: String?, amount: Int)] = [
+                    ("2026-12-01T13:20:00Z", "referrer", "W8MW", 1_250_000),
+                    ("2026-12-01T12:05:00Z", "purchase", nil, 800_000),
+                    ("2026-11-29T14:20:00Z", "operations", nil, 240_000),
+                    ("2026-11-26T12:00:00Z", "referrer", "R6YK", 500_000),
+                    ("2026-11-23T09:15:00Z", "purchase", nil, 1_000_000),
+                    ("2026-11-20T15:32:00Z", "referee", "7K2M", 450_000),
+                    ("2026-11-16T04:10:00Z", "referrer", "AL89", 500_000),
+                    ("2026-11-14T07:20:00Z", "operations", nil, 150_000),
+                    ("2026-11-11T14:05:00Z", "purchase", nil, 800_000),
+                    ("2026-11-09T08:10:00Z", "referrer", "SR47", 500_000),
+                    ("2026-11-06T11:25:00Z", "purchase", nil, 1_000_000),
+                    ("2026-11-02T12:00:00Z", "welcome", nil, 300_000)
+                ]
+                let pageSize = 7
+                let first = (page - 1) * pageSize
+                guard samples.indices.contains(first) else { return TokenReceiptPage(next: nil, results: []) }
+                let last = min(first + pageSize, samples.count)
+                let entries = (first..<last).map { index in
+                    let sample = samples[index]
+                    let id = String(format: "00000000-0000-0000-0000-%012d", index + 101)
+                    return TokenReceipt(id: UUID(uuidString: id)!, source: sample.source, peerHint: sample.peer,
+                                        amount: sample.amount, createdAt: sample.date)
+                }
+                return TokenReceiptPage(next: last < samples.count ? "wallet/receipts/?page=2" : nil, results: entries)
+            }
             var entries = [TokenReceipt(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
                                         source: "welcome", peerHint: nil, amount: 300_000, createdAt: "2026-10-18T10:21:00Z")]
             if let fixtureInviter {

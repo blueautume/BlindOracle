@@ -168,6 +168,42 @@ final class AccountUITests: XCTestCase {
         }
     }
 
+    @MainActor func testTokenHistoryLayoutGroupsCreditsAndScrollsToOlderReceipts() {
+        continueAfterFailure = false
+        let app = launch(["--ui-testing-reset", "--ui-testing-token-history-layout"])
+        let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
+        XCTAssertTrue(data.waitForExistence(timeout: 15)); data.tap()
+        let usage = app.buttons["usageEntry"]
+        XCTAssertTrue(usage.waitForExistence(timeout: 5)); usage.tap()
+        let balance = app.staticTexts["remainingQuotaPercentage"]
+        XCTAssertTrue(balance.waitForExistence(timeout: 5)); balance.tap()
+        let navigation = app.navigationBars["Token记录"]
+        XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+
+        let months = app.descendants(matching: .any).matching(identifier: "receiptMonthHeading")
+        let december = months.matching(NSPredicate(format: "label == %@", "2026年12月")).firstMatch
+        let november = months.matching(NSPredicate(format: "label == %@", "2026年11月")).firstMatch
+        let newest = element("tokenReceipt-00000000-0000-0000-0000-000000000101", in: app)
+        XCTAssertTrue(newest.waitForExistence(timeout: 5))
+        XCTAssertTrue(december.exists)
+        XCTAssertTrue(november.exists)
+        XCTAssertTrue(newest.label.contains("邀请好友 · W8MW 获赠"), newest.label)
+        XCTAssertTrue(newest.label.contains("1,250,000"), newest.label)
+        XCTAssertLessThanOrEqual(december.frame.maxY, newest.frame.minY + 1)
+        XCTAssertLessThanOrEqual(newest.frame.maxY, november.frame.minY + 1)
+        capture("token-history-layout", app: app)
+
+        let oldest = element("tokenReceipt-00000000-0000-0000-0000-000000000112", in: app)
+        for _ in 0..<8 where !oldest.isHittable { app.swipeUp() }
+        XCTAssertTrue(oldest.isHittable)
+        XCTAssertTrue(oldest.label.contains("新用户赠送额度"), oldest.label)
+        XCTAssertTrue(oldest.label.contains("300,000"), oldest.label)
+        let close = navigation.buttons["closeTokenReceipts"]
+        XCTAssertTrue(close.isHittable); close.tap()
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["使用情况"].waitForExistence(timeout: 5))
+    }
+
     @MainActor private func openInvitation(_ options: [String] = []) -> XCUIApplication {
         let app = launch(["--ui-testing-reset"] + options)
         let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
