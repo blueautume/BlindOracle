@@ -36,14 +36,11 @@ struct ThreeCoinTrayLayout {
         Coin(x: 0.65, y: 0.67, rotation: -4, delay: 0.095, rise: 67, drift: 14, swing: 74, halfTurns: 4)
     ]
 
-    private func restingCenter(_ coin: Coin, index: Int, toss: Int, gathered: Bool) -> CGPoint {
+    private func restingCenter(_ coin: Coin, index: Int, toss: Int) -> CGPoint {
         let phase = Double(toss % 47)
         let x = size.width * coin.x + 8 * unit * sin(phase * (1.45 + Double(index) * 0.48))
         let y = size.height * coin.y + 5 * unit * sin(phase * (2.61 + Double(index) * 0.56))
-        guard gathered else { return CGPoint(x: x, y: y) }
-        // Loose stack: even with three equal faces, all three metal edges stay visible.
-        return CGPoint(x: size.width * 0.5 + (x - size.width * 0.5) * 0.16,
-                       y: size.height * 0.52 + (y - size.height * 0.52) * 0.21)
+        return CGPoint(x: x, y: y)
     }
 
     private func restingHeading(_ coin: Coin, index: Int, toss: Int) -> Double {
@@ -71,14 +68,14 @@ struct ThreeCoinTrayLayout {
         CGRect(x: center.x - radii.width, y: center.y - radii.height, width: radii.width * 2, height: radii.height * 2)
     }
 
-    func pose(coin index: Int, fromToss: Int, toToss: Int, gathered: Bool,
+    func pose(coin index: Int, fromToss: Int, toToss: Int,
               fromFace: Int, toFace: Int, elapsed: TimeInterval) -> Pose {
         let coin = Self.coins[index]
         let t = max(0, min(1, (elapsed - coin.delay) / 0.57))
         let glide = 1 - pow(1 - t, 1.8)
         let side = sin(.pi * t)
-        let origin = restingCenter(coin, index: index, toss: fromToss, gathered: gathered)
-        let target = restingCenter(coin, index: index, toss: toToss, gathered: false)
+        let origin = restingCenter(coin, index: index, toss: fromToss)
+        let target = restingCenter(coin, index: index, toss: toToss)
         let ground = CGPoint(x: origin.x + (target.x - origin.x) * glide + unit * coin.drift * side,
                              y: origin.y + (target.y - origin.y) * glide)
 
@@ -125,7 +122,6 @@ struct ThreeCoinTrayLayout {
 
 struct ThreeCoinTray: View {
     let faces: [Int]
-    let isGathering: Bool
     let tossID: Int
     let isTossing: Bool
 
@@ -134,7 +130,6 @@ struct ThreeCoinTray: View {
 
     private struct Input: Equatable {
         let faces: [Int]
-        let isGathering: Bool
         let tossID: Int
     }
 
@@ -144,7 +139,7 @@ struct ThreeCoinTray: View {
         let id: Int
     }
 
-    private var input: Input { Input(faces: faces, isGathering: isGathering, tossID: tossID) }
+    private var input: Input { Input(faces: faces, tossID: tossID) }
 
     var body: some View {
         GeometryReader { geometry in
@@ -175,7 +170,6 @@ struct ThreeCoinTray: View {
                                 .zIndex(pose.depth + 0.01)
                         }
                     }
-                    .animation(!reduceMotion && !isTossing ? .easeOut(duration: 0.20) : nil, value: isGathering)
                 }
                 .allowsHitTesting(false)
             }
@@ -208,12 +202,10 @@ struct ThreeCoinTray: View {
         let targetFace = face(in: faces, at: index)
         if isTossing, let launch, launch.id == tossID {
             return layout.pose(coin: index, fromToss: launch.previous.tossID, toToss: tossID,
-                               gathered: launch.previous.isGathering && !reduceMotion,
                                fromFace: face(in: launch.previous.faces, at: index), toFace: targetFace,
                                elapsed: reduceMotion ? 0 : date.timeIntervalSince(launch.date))
         }
         return layout.pose(coin: index, fromToss: tossID, toToss: tossID,
-                           gathered: isGathering && !reduceMotion && !isTossing,
                            fromFace: targetFace, toFace: targetFace, elapsed: 0)
     }
 
@@ -223,7 +215,6 @@ struct ThreeCoinTray: View {
 
     private var accessibilityDescription: String {
         if isTossing { return L10n.text("三枚铜钱投掷中", "Three coins in flight") }
-        if isGathering { return L10n.text("三枚铜钱已拢起", "The three coins are gathered") }
         return (0..<3).map { face(in: faces, at: $0) == 3 ? L10n.text("字面", "inscribed side") : L10n.text("背面", "reverse side") }
             .joined(separator: L10n.text("、", ", "))
     }

@@ -343,7 +343,7 @@ final class InteractionUITests: XCTestCase {
         capture("numbers-in-meihua-result", in: app)
     }
 
-    @MainActor func testBronzeCoinLongPressResumeAndCompleteSixLines() throws {
+    @MainActor func testBronzeCoinTapResumeAndCompleteSixLines() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reset-language",
@@ -357,14 +357,14 @@ final class InteractionUITests: XCTestCase {
         let progress = app.staticTexts["coinCastProgress"]
         let lineTitle = app.staticTexts["coinLineTitle"]
         let viewHexagram = app.buttons["viewCoinHexagram"]
-        let hint = app.staticTexts["coinCastHint"]
 
         @MainActor func expectCastingLayout(action: XCUIElement, line: UInt = #line) {
             let title = app.descendants(matching: .any).matching(identifier: "coinCastTitle").firstMatch
+            let question = app.staticTexts["coinCastQuestion"]
             let screen = app.frame
             let viewport = app.scrollViews["interactionScroll"].frame.intersection(screen)
             var previousBottom = viewport.minY
-            for element in [title, app.images["coinTray"], progress, lineTitle, hint, action] {
+            for element in [title, question, app.images["coinTray"], progress, lineTitle, action] {
                 XCTAssertTrue(element.exists, element.identifier, line: line)
                 let frame = element.frame
                 XCTAssertGreaterThan(frame.height, 0, element.identifier, line: line)
@@ -372,6 +372,9 @@ final class InteractionUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(frame.minY + 1, previousBottom, element.identifier, line: line)
                 previousBottom = frame.maxY
             }
+            XCTAssertEqual(title.frame.minX, question.frame.minX, accuracy: 4, line: line)
+            XCTAssertFalse(app.staticTexts["coinCastHint"].exists, line: line)
+            XCTAssertFalse(app.staticTexts["六爻　/　铜钱法"].exists, line: line)
             XCTAssertLessThanOrEqual(lineTitle.frame.maxY, viewport.maxY + 1, line: line)
             XCTAssertGreaterThanOrEqual(action.frame.minY + 1, viewport.maxY, action.identifier, line: line)
         }
@@ -390,6 +393,7 @@ final class InteractionUITests: XCTestCase {
 
         XCTAssertTrue(cast.waitForExistence(timeout: 15))
         expectCount(0)
+        XCTAssertEqual(cast.label, "掷三钱")
         XCTAssertFalse(app.staticTexts["听风者"].exists)
         expectCastingLayout(action: cast)
         let initialActionFrame = cast.frame
@@ -404,11 +408,10 @@ final class InteractionUITests: XCTestCase {
         }
 
         capture("bronze-coins-ready", in: app)
-        cast.press(forDuration: 1.1)
+        cast.tap()
         expectCount(1)
         expectCastingLayout(action: cast)
         expectFixedAction(cast)
-        XCTAssertTrue(hint.label.contains("下一掷记入二爻"), hint.label)
         XCTAssertTrue(lineTitle.waitForExistence(timeout: 5))
         let firstLine = lineTitle.label
         XCTAssertFalse(firstLine.isEmpty)
@@ -438,7 +441,12 @@ final class InteractionUITests: XCTestCase {
         openCompletedCoinHexagram(in: app)
         expectFixedAction(confirm)
         let reviewTitle = app.staticTexts["coinReviewTitle"]
+        let reviewQuestion = app.staticTexts["coinReviewQuestion"]
         XCTAssertEqual(reviewTitle.label, "六爻成卦")
+        XCTAssertTrue(reviewQuestion.exists)
+        XCTAssertEqual(reviewTitle.frame.minX, reviewQuestion.frame.minX, accuracy: 4)
+        XCTAssertLessThanOrEqual(reviewTitle.frame.maxY, reviewQuestion.frame.minY + 1)
+        XCTAssertFalse(app.staticTexts["六爻　/　铜钱法"].exists)
         XCTAssertFalse(app.staticTexts["听风者"].exists)
         let original = app.staticTexts["coinOriginalName"]
         XCTAssertTrue(original.exists)

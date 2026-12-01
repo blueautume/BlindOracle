@@ -34,7 +34,7 @@ enum LiuyaoCastingMode: String, Codable, CaseIterable, Sendable {
     }
     var summary: String {
         switch self {
-        case .coins: L10n.text("按住聚钱，松手或轻点投掷。六掷成卦。", "Hold to gather and release to toss, or simply tap. Six tosses form a hexagram.")
+        case .coins: L10n.text("每点一次掷三枚铜钱，六掷成卦。", "Tap to toss three coins. Six tosses form a hexagram.")
         case .yarrow: L10n.text("每次点击模拟蓍草三变，六次成卦，无需准备蓍草。", "Each tap simulates three yarrow changes. Six taps form a hexagram. No stalks are needed.")
         case .manual: L10n.text("亲自投掷三枚实体铜钱六次，依次录入结果，可随时纠正。", "Toss three physical coins six times and enter each result. You can correct any entered line.")
         }

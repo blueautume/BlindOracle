@@ -20,8 +20,7 @@ struct ThreeCoinCastingView: View {
     let onConfirm: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 41
-    @State private var gathering = false
+    @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = 27
     @State private var pendingIndex: Int?
     @State private var reviewing = false
 
@@ -90,16 +89,16 @@ struct ThreeCoinCastingView: View {
     }
 
     private func heading(_ title: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.text("六爻　/　铜钱法", "Six lines  /  Three coins"))
-                .font(.caption2).foregroundStyle(InkTheme.secondary)
+        VStack(alignment: .leading, spacing: 5) {
             Group {
                 if AppLanguage.current.isEnglish {
-                    Text(title).font(.system(size: titleSize, weight: .regular, design: .serif)).tracking(2)
+                    Text(title).font(.system(size: titleSize, weight: .regular, design: .serif)).tracking(0.5)
                 } else {
                     Image(reviewing ? "CoinReviewTitle" : "CoinCastTitle")
                         .renderingMode(.template).resizable().scaledToFit()
                         .frame(height: titleSize * 1.18)
+                        // Align the visible strokes inside the PDF margin with the question's first character.
+                        .offset(x: -titleSize * 0.14)
                         .accessibilityRepresentation { Text(title) }
                 }
             }
@@ -107,6 +106,8 @@ struct ThreeCoinCastingView: View {
             .accessibilityIdentifier(reviewing ? "coinReviewTitle" : "coinCastTitle")
             Text(question).font(.system(.subheadline, design: .serif))
                 .lineSpacing(3).foregroundStyle(InkTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(reviewing ? "coinReviewQuestion" : "coinCastQuestion")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 23)
@@ -116,7 +117,7 @@ struct ThreeCoinCastingView: View {
         VStack(spacing: 0) {
             heading(L10n.text("三钱落案", "Three-Coin Cast"))
             Spacer(minLength: 12)
-            ThreeCoinTray(faces: visibleFaces, isGathering: gathering,
+            ThreeCoinTray(faces: visibleFaces,
                          tossID: pendingIndex.map { $0 + 1 } ?? lines.count, isTossing: pendingIndex != nil)
                 .accessibilityIdentifier("coinTray")
                 .padding(.horizontal, 8)
@@ -142,24 +143,17 @@ struct ThreeCoinCastingView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 8) {
-            if !reviewing {
-                Text(actionHint).font(.caption).foregroundStyle(InkTheme.secondary)
-                    .accessibilityIdentifier("coinCastHint")
+        Button(action: performPrimaryAction) {
+            ZStack {
+                // Keep the button height stable if the confirmation label wraps at larger text sizes.
+                Text(confirmTitle).hidden()
+                Text(actionTitle)
             }
-            Button(action: performPrimaryAction) {
-                ZStack {
-                    // Reserve the longest casting label's wrapped height at larger text sizes.
-                    Text(holdToTossTitle).hidden()
-                    Text(actionTitle)
-                }
-            }
-            .buttonStyle(CoinTableButtonStyle(onPress: { if !complete { gathering = $0 } }))
-            .disabled(pendingIndex != nil || isCompleting)
-            .accessibilityLabel(actionTitle)
-            .accessibilityHint(complete ? "" : L10n.text("轻点也可投掷。", "You can also tap to toss."))
-            .accessibilityIdentifier(reviewing ? "confirmInteraction" : (complete ? "viewCoinHexagram" : "castCoins"))
         }
+        .buttonStyle(CoinTableButtonStyle())
+        .disabled(pendingIndex != nil || isCompleting)
+        .accessibilityLabel(actionTitle)
+        .accessibilityIdentifier(reviewing ? "confirmInteraction" : (complete ? "viewCoinHexagram" : "castCoins"))
     }
 
     private func performPrimaryAction() {
@@ -168,22 +162,11 @@ struct ThreeCoinCastingView: View {
         else if pendingIndex == nil { pendingIndex = lines.count }
     }
 
-    private var holdToTossTitle: String {
-        L10n.text("按住聚钱，松手掷出", "Hold to gather, release to toss")
-    }
-
     private var actionTitle: String {
         if reviewing { return confirmTitle }
         if complete { return L10n.text("查看成卦", "View hexagram") }
-        if pendingIndex != nil { return L10n.text("铜钱落案中…", "Coins in flight…") }
-        if gathering { return L10n.text("松手掷出", "Release to toss") }
-        return lines.isEmpty ? holdToTossTitle : L10n.text("再掷三钱", "Toss again")
-    }
-
-    private var actionHint: String {
-        if complete { return L10n.text("六次铜钱均已落定", "All six tosses have settled") }
-        if lines.isEmpty { return L10n.text("也可轻点投掷", "Or tap to toss") }
-        return L10n.text("下一掷记入" + position(lines.count), "Next toss: " + position(lines.count))
+        if pendingIndex != nil { return L10n.text("投掷中…", "Tossing…") }
+        return L10n.text("掷三钱", "Toss coins")
     }
 
     private var lastLineTitle: String {
@@ -204,22 +187,21 @@ struct ThreeCoinCastingView: View {
         LiuyaoPlugin.lineName(value) + (changes(value) ? L10n.text("（动）", " · changing") : "")
     }
 
-    private var rule: some View { Rectangle().fill(InkTheme.line.opacity(0.8)).frame(height: 1) }
-
     private var review: some View {
         VStack(spacing: 0) {
             heading(L10n.text("六爻成卦", "Your hexagram"))
-            VStack(alignment: .leading, spacing: 0) {
-                rule.padding(.top, 17)
-                HStack(spacing: 14) {
-                    figure(lines, changed: false)
-                    if lines.contains(where: changes) {
-                        Text("→").font(.title2).foregroundStyle(CoinTableColor.bronzeInk).accessibilityHidden(true)
-                        figure(lines.map { changes($0) ? ($0 == 6 ? 7 : 8) : $0 }, changed: true)
-                    }
+            Spacer(minLength: 18)
+            HStack(spacing: 14) {
+                figure(lines, changed: false)
+                if lines.contains(where: changes) {
+                    Text("→").font(.title2).foregroundStyle(CoinTableColor.bronzeInk).accessibilityHidden(true)
+                    figure(lines.map { changes($0) ? ($0 == 6 ? 7 : 8) : $0 }, changed: true)
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, 16)
-                rule
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 23)
+            Spacer(minLength: 20)
+            VStack(alignment: .leading, spacing: 0) {
                 let moving = lines.indices.filter { changes(lines[$0]) }.map(position)
                 Text(moving.isEmpty ? L10n.text("六爻皆静", "No changing lines")
                      : L10n.text(moving.joined(separator: "、") + "为动爻", "Changing: " + moving.joined(separator: ", ")))
@@ -234,11 +216,10 @@ struct ThreeCoinCastingView: View {
                     }
                     .font(.caption).foregroundStyle(InkTheme.secondary).padding(.vertical, 5)
                     .accessibilityElement(children: .combine).accessibilityIdentifier("castLine-\(i)")
-                    rule
                 }
-                Spacer(minLength: 15)
             }
             .padding(.horizontal, 23)
+            Spacer(minLength: 20)
         }
     }
 
@@ -256,8 +237,6 @@ struct ThreeCoinCastingView: View {
 }
 
 private struct CoinTableButtonStyle: ButtonStyle {
-    var onPress: ((Bool) -> Void)?
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(.body, design: .serif, weight: .semibold))
             .tracking(0.6).foregroundStyle(CoinTableColor.goldText)
@@ -266,7 +245,6 @@ private struct CoinTableButtonStyle: ButtonStyle {
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(CoinTableColor.brass.opacity(0.8), lineWidth: 1) }
             .brightness(configuration.isPressed ? -0.06 : 0)
             .contentShape(RoundedRectangle(cornerRadius: 10))
-            .onChange(of: configuration.isPressed) { _, value in onPress?(value) }
     }
 }
 

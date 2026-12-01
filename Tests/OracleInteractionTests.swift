@@ -342,19 +342,16 @@ final class OracleInteractionTests: XCTestCase {
                 for coin in 0..<3 {
                     let fromFace = 2 + (coin + toss) % 2
                     for toFace in [2, 3] {
-                        for gathered in [false, true] {
-                            // Includes held/idle, release, both bounces and the settled pose.
-                            for frame in 0...90 {
-                                let pose = layout.pose(coin: coin, fromToss: toss - 1, toToss: toss,
-                                                       gathered: gathered, fromFace: fromFace, toFace: toFace,
-                                                       elapsed: Double(frame) / 120)
-                                for (part, bounds) in [("face", pose.coinBounds), ("edge", pose.edgeBounds),
-                                                       ("shadow", pose.shadowBounds)] {
-                                    if !fits(bounds, in: layout.lacquerBounds) {
-                                        XCTFail("\(part) outside tray at width \(width), toss \(toss), coin \(coin), " +
-                                                "\(fromFace)→\(toFace), gathered \(gathered), frame \(frame)/120: \(bounds)")
-                                        return
-                                    }
+                        // Check the idle position at the tap, both bounces and the settled pose.
+                        for frame in 0...90 {
+                            let pose = layout.pose(coin: coin, fromToss: toss - 1, toToss: toss,
+                                                   fromFace: fromFace, toFace: toFace, elapsed: Double(frame) / 120)
+                            for (part, bounds) in [("face", pose.coinBounds), ("edge", pose.edgeBounds),
+                                                   ("shadow", pose.shadowBounds)] {
+                                if !fits(bounds, in: layout.lacquerBounds) {
+                                    XCTFail("\(part) outside tray at width \(width), toss \(toss), coin \(coin), " +
+                                            "\(fromFace)→\(toFace), frame \(frame)/120: \(bounds)")
+                                    return
                                 }
                             }
                         }
