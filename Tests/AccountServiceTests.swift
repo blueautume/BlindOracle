@@ -9,6 +9,12 @@ final class AccountServiceTests: XCTestCase {
         return AccountAPI(configuration: configuration)
     }
     override func tearDown() { AuthURLProtocol.handler = nil; super.tearDown() }
+    private func assertAppVersionHeaders(_ request: URLRequest, file: StaticString = #filePath, line: UInt = #line) throws {
+        let version = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, file: file, line: line)
+        let build = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, file: file, line: line)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-App-Version"), version, file: file, line: line)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-App-Build"), build, file: file, line: line)
+    }
     func testHomeQuestionCatalogLoadsWithoutAnAccountInEachEnvironment() async throws {
         for environment in [ServiceEnvironment.sandbox, .production] {
             AuthURLProtocol.handler = { request in
@@ -206,7 +212,14 @@ final class AccountServiceTests: XCTestCase {
         let requested = expectation(description: "Server session validation started")
         var saved = try session(); saved.appleUserID = nil
         let body = String(decoding: try JSONEncoder().encode(saved.user), as: UTF8.self)
-        AuthURLProtocol.handler = { _ in requested.fulfill(); return .init(body: body, delay: 0.15) }
+        AuthURLProtocol.handler = { request in
+            XCTAssertEqual(request.url, AccountAPI.baseURL.appendingPathComponent("me/"))
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-access")
+            try self.assertAppVersionHeaders(request)
+            requested.fulfill()
+            return .init(body: body, delay: 0.15)
+        }
         let client = api(); let store = try accountStore(api: client, sessions: AccountSessionManager(api: client, vault: MemoryAccountVault(saved)))
         var observed: [AccountAccessState] = []
         let observation = store.$accessState.sink { observed.append($0) }
@@ -374,9 +387,12 @@ final class AccountServiceTests: XCTestCase {
             XCTAssertEqual(request.url?.host, "wellecho.cn")
             if request.url?.absoluteString.hasSuffix("/challenge/") == true {
                 XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertNil(request.value(forHTTPHeaderField: "X-App-Version"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "X-App-Build"))
                 return .init(body: #"{"challenge_id":"fixture-challenge","nonce":"abc","expires_in":300}"#)
             }
             XCTAssertEqual(request.url?.path, AccountAPI.baseURL.appendingPathComponent("auth/apple/").path)
+            try self.assertAppVersionHeaders(request)
             let body = try JSONSerialization.jsonObject(with: AuthURLProtocol.body(request)) as? [String: String]
             XCTAssertEqual(body?["identity_token"], "fixture-identity")
             XCTAssertEqual(body?["authorization_code"], "fixture-code")
@@ -398,6 +414,7 @@ final class AccountServiceTests: XCTestCase {
         refresh.assertForOverFulfill = true
         AuthURLProtocol.handler = { request in
             XCTAssertEqual(request.url?.path, AccountAPI.baseURL.appendingPathComponent("auth/refresh/").path)
+            try self.assertAppVersionHeaders(request)
             refresh.fulfill()
             return .init(body: self.rotatedResponse, delay: 0.08)
         }

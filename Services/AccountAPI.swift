@@ -333,6 +333,12 @@ struct AppleSignInChallengeConnectivityError: Error { }
 actor AccountAPI {
     static var baseURL: URL { ServiceEnvironment.current.baseURL }
     private static let referralHeaders = ["X-Referral-Reward-Version": "1"]
+    private static let appVersionHeaders: [String: String] = {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              !version.isEmpty, !build.isEmpty else { return [:] }
+        return ["X-App-Version": version, "X-App-Build": build]
+    }()
     private let session: URLSession
     private let challengeSession: URLSession
     private let requestBaseURL: URL
@@ -362,16 +368,18 @@ actor AccountAPI {
         if let fullName, !fullName.isEmpty { body["full_name"] = String(fullName.prefix(256)) }
         if let appTransactionJWS { body["app_transaction_jws"] = appTransactionJWS }
         if let sandboxReviewInvite { body["sandbox_review_invite"] = sandboxReviewInvite }
-        return try await decode("auth/apple/", method: "POST", body: body)
+        return try await decode("auth/apple/", method: "POST", body: body, headers: Self.appVersionHeaders)
     }
     func refresh(_ token: String) async throws -> AccountTokenResponse {
-        try await decode("auth/refresh/", method: "POST", body: ["refresh_token": token])
+        try await decode("auth/refresh/", method: "POST", body: ["refresh_token": token], headers: Self.appVersionHeaders)
     }
     func homeQuestions() async throws -> [HomeQuestion] {
         let response: HomeQuestionCatalog = try await decode("home/questions/")
         return response.questions
     }
-    func user(token: String) async throws -> AccountUser { try await decode("me/", token: token) }
+    func user(token: String) async throws -> AccountUser {
+        try await decode("me/", token: token, headers: Self.appVersionHeaders)
+    }
     func wallet(token: String) async throws -> AccountWallet { try await decode("wallet/", token: token) }
     func usage(token: String) async throws -> AccountUsageSummary { try await decode("usage/summary/", token: token) }
     func referral(token: String) async throws -> AccountReferral {
