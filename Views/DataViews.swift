@@ -323,6 +323,8 @@ struct OracleSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var backup: HistoryCloudBackup
+    @AppStorage(AppLanguage.preferenceKey) private var language: AppLanguagePreference = .system
+    @AppStorage(OracleVoiceStyle.preferenceKey) private var style: OracleVoiceStyle = .defaultStyle
 
     var body: some View {
         NavigationStack {
@@ -331,39 +333,33 @@ struct OracleSettingsView: View {
                 GeometryReader { geometry in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
-                            PaperCard {
-                                VStack(alignment: .leading, spacing: 12) {
+                            PaperCard(topPadding: 6, bottomPadding: 6) {
+                                VStack(spacing: 0) {
                                     NavigationLink { AccountView() } label: {
-                                        HStack {
-                                            Label(L10n.text("账号设置", "Account settings"), systemImage: "person.crop.circle")
-                                            Spacer()
-                                            if let user = account.user {
-                                                Text(user.presentationName).font(.footnote).foregroundStyle(InkTheme.secondary).lineLimit(1)
-                                            }
-                                            Image(systemName: "chevron.right").font(.caption)
-                                        }
+                                        SettingsRowLabel(title: L10n.text("账号设置", "Account settings"), icon: "person.crop.circle",
+                                                         value: account.user?.presentationName)
                                     }
                                     .accessibilityIdentifier("settingsAccountEntry")
                                     if account.canAccessMain && backup.isSupported {
                                         Divider().overlay(InkTheme.line)
                                         NavigationLink { HistoryCloudBackupView() } label: {
-                                            HStack {
-                                                Label(L10n.text("iCloud 历史备份", "iCloud history backup"), systemImage: "icloud")
-                                                Spacer()
-                                                Image(systemName: "chevron.right").font(.caption)
-                                            }
+                                            SettingsRowLabel(title: L10n.text("iCloud 历史备份", "iCloud history backup"), icon: "icloud")
                                         }
                                         .accessibilityIdentifier("settingsCloudBackupEntry")
                                     }
                                 }
-                                .font(.system(size: 16, design: .serif))
-                                .foregroundStyle(InkTheme.ink)
+                                .buttonStyle(.plain)
                             }
-                            PaperCard {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    AppLanguageSettingsRow()
+                            PaperCard(topPadding: 6, bottomPadding: 6) {
+                                VStack(spacing: 0) {
+                                    SettingsMenu(title: L10n.ui("settings.language"), icon: "globe",
+                                                 selection: $language, options: AppLanguagePreference.allCases,
+                                                 optionTitle: languageTitle)
+                                        .accessibilityIdentifier("appLanguagePicker")
                                     Divider().overlay(InkTheme.line)
-                                    OracleVoiceSettingsRow()
+                                    SettingsMenu(title: L10n.text("解读口吻", "Reading style"), icon: "text.bubble",
+                                                 selection: $style, options: OracleVoiceStyle.allCases, optionTitle: { $0.title })
+                                        .accessibilityIdentifier("oracleVoiceStylePicker")
                                 }
                             }
                             Spacer(minLength: 12)
@@ -379,6 +375,14 @@ struct OracleSettingsView: View {
             .navigationTitle(L10n.text("设置", "Settings")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.text("完成", "Done")) { dismiss() }.tint(InkTheme.cinnabar) } }
         }.tint(InkTheme.cinnabar)
+    }
+
+    private func languageTitle(_ preference: AppLanguagePreference) -> String {
+        switch preference {
+        case .system: L10n.ui("settings.language.system")
+        case .simplifiedChinese: "简体中文"
+        case .english: "English"
+        }
     }
 
     private var aboutFooter: some View {
@@ -436,26 +440,76 @@ struct OracleSettingsView: View {
     }
 }
 
-private struct OracleVoiceSettingsRow: View {
-    @AppStorage(OracleVoiceStyle.preferenceKey) private var style: OracleVoiceStyle = .defaultStyle
+private struct SettingsRowLabel: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 24
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 48
+
+    let title: String
+    let icon: String
+    var value: String?
+    var accessory = "chevron.right"
 
     var body: some View {
-        let label = L10n.text("解读口吻", "Reading style")
-        HStack {
-            Text(label).font(.system(size: 15, design: .serif))
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.body)
+                .frame(width: iconWidth)
                 .accessibilityHidden(true)
-            Spacer()
-            Picker(label, selection: $style) {
-                ForEach(OracleVoiceStyle.allCases) { option in
-                    Text(option.title).tag(option)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    titleText
+                    valueText
                 }
+                Spacer(minLength: 0)
+            } else {
+                titleText.layoutPriority(1)
+                Spacer(minLength: 0)
+                valueText.lineLimit(1)
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .accessibilityLabel(label)
-            .accessibilityValue(style.title)
-            .accessibilityIdentifier("oracleVoiceStylePicker")
+            Image(systemName: accessory)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(InkTheme.secondary)
+                .accessibilityHidden(true)
         }
+        .foregroundStyle(InkTheme.ink)
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: max(44, rowHeight), alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var titleText: some View {
+        Text(title).font(.system(.body, design: .serif))
+    }
+
+    @ViewBuilder private var valueText: some View {
+        if let value {
+            Text(value).font(.subheadline).foregroundStyle(InkTheme.secondary)
+        }
+    }
+}
+
+private struct SettingsMenu<Option: Hashable>: View {
+    let title: String
+    let icon: String
+    @Binding var selection: Option
+    let options: [Option]
+    let optionTitle: (Option) -> String
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.self) { option in Text(optionTitle(option)).tag(option) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            SettingsRowLabel(title: title, icon: icon, value: optionTitle(selection), accessory: "chevron.up.chevron.down")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(optionTitle(selection))
     }
 }
 

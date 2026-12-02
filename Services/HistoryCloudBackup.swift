@@ -254,7 +254,14 @@ import UIKit
 
     func backUpNow() async {
         guard let scope, isEnabled else { return }
-        await perform(in: scope) { try await self.save(scope) }
+        await perform(in: scope) {
+            #if DEBUG
+            if self.fixtureRoot != nil && ProcessInfo.processInfo.arguments.contains("--ui-testing-history-cloud-layout") {
+                try await Task.sleep(for: .seconds(8))
+            }
+            #endif
+            try await self.save(scope)
+        }
     }
 
     func restore(_ snapshot: Snapshot) async {

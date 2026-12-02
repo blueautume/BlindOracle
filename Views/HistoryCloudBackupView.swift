@@ -3,6 +3,7 @@ import SwiftUI
 struct HistoryCloudBackupView: View {
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var backup: HistoryCloudBackup
+    @ScaledMetric(relativeTo: .footnote) private var statusIndicatorWidth: CGFloat = 18
     @State private var confirmEnable = false
     @State private var restoreCandidate: HistoryCloudBackup.Snapshot?
 
@@ -22,6 +23,7 @@ struct HistoryCloudBackupView: View {
                 .frame(maxWidth: 680)
                 .frame(maxWidth: .infinity)
             }
+            .accessibilityIdentifier("historyBackupScroll")
             .refreshable { await backup.refresh() }
         }
         .navigationTitle(L10n.text("iCloud 历史备份", "iCloud history backup"))
@@ -54,20 +56,21 @@ struct HistoryCloudBackupView: View {
                     Text(L10n.text("最近云端备份 · \(dateLabel(latest.date))", "Latest iCloud backup · \(dateLabel(latest.date))"))
                         .font(.footnote)
                         .accessibilityIdentifier("historyBackupLatest")
+                } else {
+                    Text(L10n.text("最近云端备份 · —", "Latest iCloud backup · —"))
+                        .font(.footnote).foregroundStyle(InkTheme.secondary)
+                        .accessibilityLabel(L10n.text("暂无可显示的云端备份日期", "No cloud backup date is available"))
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if backup.isBusy { ProgressView().controlSize(.small).tint(InkTheme.sage) }
-                    Text(backup.statusText).font(.footnote).foregroundStyle(InkTheme.secondary)
-                        .accessibilityIdentifier("historyBackupStatus")
-                }
+                backupStatus
                 if backup.isEnabled {
                     Button(L10n.text("立即备份", "Back up now")) { Task { await backup.backUpNow() } }
                         .buttonStyle(InkPrimaryButton())
                         .disabled(backup.isBusy || !backup.isAvailable)
                         .accessibilityIdentifier("historyBackupNow")
                 }
-                if !backup.isAvailable && !backup.isBusy {
+                if !backup.isAvailable {
                     Button(L10n.text("重新检查 iCloud", "Check iCloud again")) { Task { await backup.refresh() } }
+                        .disabled(backup.isBusy)
                         .accessibilityIdentifier("historyBackupRetry")
                 }
             }
@@ -87,10 +90,39 @@ struct HistoryCloudBackupView: View {
         }
     }
 
+    private var backupStatus: some View {
+        HStack(alignment: .top, spacing: 8) {
+            ZStack(alignment: .topLeading) {
+                // Keep short status changes in the same two-line slot. Errors can use as many lines as needed.
+                Text(verbatim: "Ag\nAg").hidden().accessibilityHidden(true)
+                Text(backup.statusText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("historyBackupStatus")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // A text line supplies the real Dynamic Type line height and centers the spinner on the first line.
+            Text(verbatim: "Ag")
+                .fixedSize()
+                .hidden()
+                .frame(width: statusIndicatorWidth)
+                .overlay {
+                    if backup.isBusy {
+                        ProgressView().controlSize(.small).tint(InkTheme.sage)
+                            .accessibilityLabel(L10n.text("正在处理 iCloud 备份", "Working with iCloud backups"))
+                            .accessibilityIdentifier("historyBackupSpinner")
+                    }
+                }
+        }
+        .font(.footnote)
+        .foregroundStyle(InkTheme.secondary)
+    }
+
     @ViewBuilder private var backups: some View {
         if !backup.snapshots.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 SectionEyebrow(text: L10n.text("从备份恢复", "Restore from a backup"))
+                    .accessibilityIdentifier("historyBackupRestoreHeading")
                 PaperCard {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(backup.snapshots) { snapshot in

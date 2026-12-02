@@ -590,27 +590,6 @@ private final class AnalysisBackgroundExecution {
     }
 }
 
-struct AppLanguageSettingsRow: View {
-    @AppStorage(AppLanguage.preferenceKey) private var preference: AppLanguagePreference = .system
-
-    var body: some View {
-        let label = L10n.ui("settings.language")
-        HStack {
-            Text(label).font(.system(size: 15, design: .serif))
-            Spacer()
-            Picker(label, selection: $preference) {
-                Text(L10n.ui("settings.language.system")).tag(AppLanguagePreference.system)
-                Text(verbatim: "简体中文").tag(AppLanguagePreference.simplifiedChinese)
-                Text(verbatim: "English").tag(AppLanguagePreference.english)
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .accessibilityLabel(label)
-            .accessibilityIdentifier("appLanguagePicker")
-        }
-    }
-}
-
 private extension Color {
     func withOpacity(_ opacity: Double) -> Color { self.opacity(opacity) }
 }

@@ -548,6 +548,74 @@ final class AccountUITests: XCTestCase {
         XCTAssertFalse(app.buttons["appleSignInButton"].exists)
     }
 
+    @MainActor func testSettingsRowsAndCloudBackupLayoutStayAlignedWhileSaving() throws {
+        let app = launch(["--ui-testing-reset", "--ui-testing-reading-library", "--ui-testing-history-cloud",
+                          "--ui-testing-history-cloud-layout"],
+                         environment: ["ORACLE_UITEST_CLOUD_RUN_ID": UUID().uuidString])
+        let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
+        XCTAssertTrue(data.waitForExistence(timeout: 15))
+        data.tap()
+        app.buttons["settingsButton"].tap()
+
+        let rowIDs = ["settingsAccountEntry", "settingsCloudBackupEntry", "appLanguagePicker", "oracleVoiceStylePicker"]
+        let rows = rowIDs.map { element($0, in: app) }
+        XCTAssertTrue(rows[0].waitForExistence(timeout: 5))
+        let rowFrames = rows.map(\.frame)
+        for (index, frame) in rowFrames.enumerated() {
+            XCTAssertGreaterThanOrEqual(frame.height, 44, rowIDs[index])
+            XCTAssertEqual(frame.height, rowFrames[0].height, accuracy: 1, rowIDs[index])
+            XCTAssertEqual(frame.minX, rowFrames[0].minX, accuracy: 1, rowIDs[index])
+            XCTAssertEqual(frame.width, rowFrames[0].width, accuracy: 1, rowIDs[index])
+        }
+        capture("settings-four-rows", app: app)
+        rows[1].tap()
+
+        let toggle = app.switches["historyBackupToggle"]
+        let immediate = app.buttons["historyBackupNow"]
+        let latest = app.staticTexts["historyBackupLatest"]
+        let status = app.staticTexts["historyBackupStatus"]
+        let heading = element("historyBackupRestoreHeading", in: app)
+        let spinner = element("historyBackupSpinner", in: app)
+        let enabled = NSPredicate(format: "enabled == true")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: toggle)], timeout: 10), .completed)
+        toggle.tap()
+        app.alerts.buttons["确认并开启"].tap()
+        XCTAssertTrue(latest.waitForExistence(timeout: 10))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: immediate)], timeout: 10), .completed)
+        XCTAssertTrue(heading.exists)
+        XCTAssertTrue(status.exists)
+        XCTAssertFalse(spinner.exists)
+        let anchors = [latest, status, immediate, heading]
+        let idle = anchors.map(\.frame)
+        XCTAssertEqual(idle[0].minX, idle[1].minX, accuracy: 1)
+        capture("history-backup-layout-idle", app: app)
+
+        immediate.tap()
+        XCTAssertTrue(spinner.waitForExistence(timeout: 5))
+        let spinnerFrame = spinner.frame
+        let busy = anchors.map(\.frame)
+        XCTAssertFalse(immediate.isEnabled)
+        XCTAssertGreaterThanOrEqual(spinnerFrame.minX, busy[1].maxX - 1)
+        XCTAssertEqual(spinnerFrame.midY, busy[1].midY, accuracy: 2)
+        capture("history-backup-layout-busy", app: app)
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(immediate.isEnabled)
+        let completed = anchors.map(\.frame)
+        capture("history-backup-layout-completed", app: app)
+
+        let report = XCTAttachment(string: "rows \(rowFrames)\nidle \(idle)\nbusy \(busy)\ncompleted \(completed)\nspinner \(spinnerFrame)")
+        report.name = "history-backup-layout-frames"
+        report.lifetime = .keepAlways
+        add(report)
+        for (index, before) in idle.enumerated() {
+            for after in [busy[index], completed[index]] {
+                XCTAssertEqual(before.minX, after.minX, accuracy: 1, anchors[index].identifier)
+                XCTAssertEqual(before.minY, after.minY, accuracy: 1, anchors[index].identifier)
+            }
+        }
+    }
+
     @MainActor func testHistoryBackupRequiresConsentAndCanRestoreWhileAutomaticBackupIsOff() {
         let app = launch(["--ui-testing-reset", "--ui-testing-reading-library", "--ui-testing-history-cloud"],
                          environment: ["ORACLE_UITEST_CLOUD_RUN_ID": UUID().uuidString])
