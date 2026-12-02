@@ -275,12 +275,8 @@ private struct AccountDeletionConfirmationView: View {
     @State private var copied = false
     @FocusState private var inputFocused: Bool
 
-    private var accountLabel: String {
-        let suffix = String(user.id.replacingOccurrences(of: "-", with: "").prefix(8)).uppercased()
-        return "\(user.presentationName)（\(suffix)）"
-    }
     private var confirmationPhrase: String {
-        L10n.text("我确认永久注销\(accountLabel)", "I confirm permanent deletion of \(accountLabel)")
+        L10n.text("我确认永久注销\(user.labelWithShortID)", "I confirm permanent deletion of \(user.labelWithShortID)")
     }
     private var canDelete: Bool {
         confirmation == confirmationPhrase && account.user?.id == user.id && !account.isBusy
@@ -298,7 +294,7 @@ private struct AccountDeletionConfirmationView: View {
                                 .accessibilityHidden(true)
                             Text(L10n.text("永久注销账号", "Permanently delete account"))
                                 .font(.system(size: 28, weight: .medium, design: .serif)).foregroundStyle(InkTheme.ink)
-                            Text(accountLabel).font(.subheadline).foregroundStyle(InkTheme.secondary)
+                            Text(user.labelWithShortID).font(.subheadline).foregroundStyle(InkTheme.secondary)
                         }
                         PaperCard {
                             VStack(alignment: .leading, spacing: 18) {
@@ -391,6 +387,11 @@ private struct AccountDeletionConfirmationView: View {
 }
 
 extension AccountUser {
+    var labelWithShortID: String {
+        let shortID = id.replacingOccurrences(of: "-", with: "").prefix(8).uppercased()
+        return "\(presentationName)（\(shortID)）"
+    }
+
     var presentationName: String {
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty || name == "用户" ? L10n.text("Apple 用户", "Apple user") : name

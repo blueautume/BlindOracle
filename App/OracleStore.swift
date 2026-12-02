@@ -229,6 +229,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             try vault.save(pendingPlan, as: "pending-intake")
             // Completion intents are written after the answer/history snapshots, before any server end request.
             try vault.save(quotaEndIntents, as: ServiceEnvironment.current.endIntentsFilename)
+            announceHistoryChange()
             return true
         } catch { notice = L10n.text("本次资料暂未写入磁盘，请检查设备可用空间。", "Could not save these details. Check your available storage."); return false }
     }
@@ -255,6 +256,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         do {
             try vault.save(Optional(id), as: "self-profile-id")
             selfProfileID = id
+            announceHistoryChange()
             return true
         } catch {
             notice = L10n.text("暂未能保存本人设置。", "Couldn’t save the profile for yourself.")
@@ -265,6 +267,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         do {
             try vault.save(updated, as: "profiles")
             profiles = updated
+            announceHistoryChange()
             return true
         } catch {
             notice = L10n.text("暂未能保存人员档案，请重试。", "Couldn’t save the profiles. Try again.")
@@ -510,6 +513,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         if let quotaEndService { try await quotaEndService.eraseDataForDeletedAccount() }
         else if !usesTestAgent { try await AIQuotaTaskService.shared.eraseDataForDeletedAccount() }
         try vault.eraseDataForDeletedAccount()
+        announceHistoryChange()
     }
 
     func cancelPendingReading() {
@@ -528,16 +532,69 @@ struct CastingLocationDraft: Equatable, Sendable {
         activityMessageID = nil; activityRunID = nil
         if persist(), !usesTestAgent { Task { await flushQuotaEnds() } }
     }
-    private func captureCurrentConversation() {
+    private func currentHistory() -> OracleConversationArchive {
         let previous = conversations.first { $0.id == activeConversationID }
         let snapshot = OracleConversation(id: activeConversationID, messages: messages, summary: summary,
                                           pendingPlan: pendingPlan, pendingInteraction: pendingInteraction,
                                           createdAt: previous?.createdAt, analysisAttempt: analysisAttempt, quotaTaskID: quotaTaskID,
                                           pendingTopicClarification: pendingTopicClarification)
-        conversations.removeAll { $0.id == activeConversationID }
-        if !snapshot.isEmpty { conversations.append(snapshot) }
-        conversations = ConversationHistory.ordered(conversations)
+        var entries = conversations.filter { $0.id != activeConversationID }
+        if !snapshot.isEmpty { entries.append(snapshot) }
+        return OracleConversationArchive(activeConversationID: activeConversationID, conversations: ConversationHistory.ordered(entries))
     }
+
+    private func captureCurrentConversation() {
+        conversations = currentHistory().conversations
+    }
+
+    private func announceHistoryChange() {
+        NotificationCenter.default.post(name: .oracleHistoryDidChange, object: self)
+    }
+
+    func makeHistoryBackup() throws -> HistoryBackup {
+        try vault.checkHistoryAvailable()
+        let backup = HistoryBackup(profiles: profiles, selfProfileID: selfProfileID, readings: runs, history: currentHistory())
+        try backup.validate()
+        return backup
+    }
+
+    func restoreHistoryBackup(_ backup: HistoryBackup) throws {
+        guard !isBusy else { throw HistoryBackupError.busy }
+        try backup.validate()
+        try vault.checkHistoryAvailable()
+        guard !backup.isEmpty else { return }
+
+        let local = currentHistory()
+        let profileIDs = Set(profiles.map(\.id))
+        let runIDs = Set(runs.map(\.id))
+        let mergedProfiles = profiles + backup.profiles.filter { !profileIDs.contains($0.id) }
+        let mergedReadings = runs + backup.readings.filter { !runIDs.contains($0.id) }
+        // A nonempty local directory can intentionally have no "self" selected.
+        let mergedSelf = profiles.isEmpty ? backup.selfProfileID : selfProfileID
+        let mergedHistory = local.mergingBackup(backup.history)
+        try vault.restoreHistory(profiles: mergedProfiles, selfProfileID: mergedSelf, readings: mergedReadings, history: mergedHistory)
+
+        profiles = mergedProfiles
+        selfProfileID = mergedSelf
+        runs = mergedReadings
+        let switching = activeConversationID != mergedHistory.activeConversationID
+        conversations = mergedHistory.conversations
+        activeConversationID = mergedHistory.activeConversationID
+        let active = conversations.first { $0.id == activeConversationID }
+        messages = active?.messages ?? []
+        if switching {
+            summary = active?.summary ?? ConversationSummary()
+            pendingPlan = active?.pendingPlan
+            pendingInteraction = active?.pendingInteraction
+            pendingTopicClarification = active?.pendingTopicClarification
+            analysisAttempt = active?.analysisAttempt
+            quotaTaskID = active?.quotaTaskID
+            clearConversationPresentation()
+            phase = waitingPhase
+        }
+        announceHistoryChange()
+    }
+
     private func cancelConversationTask() {
         if isBusy { interruptAnalysis(backgroundExpired: false) }
     }

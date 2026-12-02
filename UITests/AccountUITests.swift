@@ -2,9 +2,10 @@ import XCTest
 import notify
 
 final class AccountUITests: XCTestCase {
-    @MainActor private func launch(_ extra: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ extra: [String] = [], environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset-language", "-oracle.appLanguage", "zh-Hans"] + extra
+        app.launchEnvironment.merge(environment) { _, testValue in testValue }
         app.launch()
         return app
     }
@@ -545,6 +546,72 @@ final class AccountUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "dataTab").firstMatch.waitForExistence(timeout: 15))
         XCTAssertFalse(launchScreen.exists)
         XCTAssertFalse(app.buttons["appleSignInButton"].exists)
+    }
+
+    @MainActor func testHistoryBackupRequiresConsentAndCanRestoreWhileAutomaticBackupIsOff() {
+        let app = launch(["--ui-testing-reset", "--ui-testing-reading-library", "--ui-testing-history-cloud"],
+                         environment: ["ORACLE_UITEST_CLOUD_RUN_ID": UUID().uuidString])
+        let data = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "dataTab", "数据")).firstMatch
+        XCTAssertTrue(data.waitForExistence(timeout: 15))
+        data.tap()
+        app.buttons["settingsButton"].tap()
+        let entry = app.buttons["settingsCloudBackupEntry"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+
+        let toggle = app.switches["historyBackupToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let enabled = NSPredicate(format: "enabled == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: toggle)], timeout: 5), .completed)
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "测试账号", "其他账号")).firstMatch.waitForExistence(timeout: 5))
+        alert.buttons["取消"].tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertFalse(app.staticTexts["historyBackupLatest"].exists)
+
+        toggle.tap()
+        alert.buttons["确认并开启"].tap()
+        let latest = app.staticTexts["historyBackupLatest"]
+        XCTAssertTrue(latest.waitForExistence(timeout: 10))
+        let immediate = app.buttons["historyBackupNow"]
+        XCTAssertTrue(immediate.waitForExistence(timeout: 5))
+        immediate.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: toggle)], timeout: 10), .completed)
+        toggle.tap()
+        XCTAssertFalse(immediate.exists)
+
+        let snapshot = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "historyBackupSnapshot-")).firstMatch
+        XCTAssertTrue(snapshot.waitForExistence(timeout: 5))
+        reveal(snapshot, app: app)
+        snapshot.tap()
+        let counts = alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "1 份档案", "10 条推演")).firstMatch
+        XCTAssertTrue(counts.waitForExistence(timeout: 5))
+        alert.buttons["合并恢复"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        let status = app.staticTexts["historyBackupStatus"]
+        let merged = NSPredicate(format: "label == %@", "所选备份已合并到本机。")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: merged, object: status)], timeout: 10), .completed)
+        XCTAssertEqual(toggle.value as? String, "0")
+        capture("history-backup-restore", app: app)
+
+        // Start with an empty device library and the same test-only cloud archive.
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--ui-testing-reading-library" }
+        app.launch()
+        let discover = app.buttons["openDiscoveredCloudBackups"]
+        XCTAssertTrue(discover.waitForExistence(timeout: 15))
+        discover.tap()
+        XCTAssertTrue(snapshot.waitForExistence(timeout: 5))
+        snapshot.tap()
+        XCTAssertTrue(counts.waitForExistence(timeout: 5))
+        alert.buttons["合并恢复"].tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: merged, object: status)], timeout: 10), .completed)
+        app.buttons["closeHistoryCloudBackup"].tap()
+        XCTAssertTrue(discover.waitForNonExistence(timeout: 5))
+        data.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "profileRow-")).firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor func testLogoutFromSettingsImmediatelyReturnsToGateAndDismissesSettings() {

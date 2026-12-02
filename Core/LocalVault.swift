@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Separate files deliberately keep permanent profiles outside conversation compression.
 final class LocalVault {
@@ -51,14 +52,23 @@ final class LocalVault {
         // profiles/history visible on the next launch. Reads remain blocked
         // until the entire app-owned directory has been removed successfully.
         if requiresAccountDeletionCleanup { try? completeAccountDeletionCleanup() }
-        try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
-        var directoryURL = self.directory
-        var resourceValues = URLResourceValues(); resourceValues.isExcludedFromBackup = true
-        try? directoryURL.setResourceValues(resourceValues)
+        try? prepareLocalDirectory()
+        if !requiresAccountDeletionCleanup {
+            try? FileManager.default.removeItem(at: restoreStaging)
+            try? finishCommittedRestore()
+        }
     }
+    private func prepareLocalDirectory() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var directoryURL = directory
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        try directoryURL.setResourceValues(resourceValues)
+    }
+
     func load<T: Decodable>(_ type: T.Type, from name: String, fallback: T) -> T {
         guard !requiresAccountDeletionCleanup else { return fallback }
-        let url = directory.appendingPathComponent(name + ".json")
+        let url = recordURL(name)
         guard FileManager.default.fileExists(atPath: url.path) else { return fallback }
         do {
             let original = try Data(contentsOf: url)
@@ -77,7 +87,7 @@ final class LocalVault {
     }
     func save<T: Encodable>(_ value: T, as name: String) throws {
         guard !requiresAccountDeletionCleanup else { throw AccountAPIError.storage }
-        let url = directory.appendingPathComponent(name + ".json")
+        let url = recordURL(name)
         let data = try encoder.encode(value)
         // A fallback returned by load must not destroy the only copy of data
         // when the recovery copy could not be written (for example, low space).
@@ -95,7 +105,70 @@ final class LocalVault {
         #endif
     }
     func contains(_ name: String) -> Bool {
-        !requiresAccountDeletionCleanup && FileManager.default.fileExists(atPath: directory.appendingPathComponent(name + ".json").path)
+        !requiresAccountDeletionCleanup && FileManager.default.fileExists(atPath: recordURL(name).path)
+    }
+    private static let restoredRecords = ["profiles", "self-profile-id", "readings", ConversationHistory.filename,
+                                          "conversation", "context", "pending-intake"]
+    private var restoreStaging: URL { directory.appendingPathComponent(".history-restore-preparing", isDirectory: true) }
+    private var restorePending: URL { directory.appendingPathComponent(".history-restore-pending", isDirectory: true) }
+
+    private func recordURL(_ name: String) -> URL {
+        let filename = name + ".json"
+        if Self.restoredRecords.contains(name) {
+            let pending = restorePending.appendingPathComponent(filename)
+            if FileManager.default.fileExists(atPath: pending.path) { return pending }
+        }
+        return directory.appendingPathComponent(filename)
+    }
+
+    func checkHistoryAvailable() throws {
+        guard !requiresAccountDeletionCleanup, unreadableFiles.isDisjoint(with: Self.restoredRecords) else {
+            throw HistoryBackupError.unavailableHistory
+        }
+    }
+
+    /// Prepare every affected file first. The directory rename publishes the entire new
+    /// generation in one step. The task queue, credentials and other files never move.
+    func restoreHistory(profiles: [OracleProfile], selfProfileID: UUID?, readings: [OracleRun],
+                        history: OracleConversationArchive) throws {
+        try checkHistoryAvailable()
+        try finishCommittedRestore()
+        let files = FileManager.default
+        if files.fileExists(atPath: restoreStaging.path) { try files.removeItem(at: restoreStaging) }
+        try files.createDirectory(at: restoreStaging, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: restoreStaging) }
+        func stage<T: Encodable>(_ value: T, _ name: String) throws {
+            try write(encoder.encode(value), to: restoreStaging.appendingPathComponent(name + ".json"))
+        }
+        let current = history.conversations.first { $0.id == history.activeConversationID }
+        try stage(profiles, "profiles")
+        try stage(selfProfileID, "self-profile-id")
+        try stage(readings, "readings")
+        try stage(history, ConversationHistory.filename)
+        try stage(current?.messages ?? [], "conversation")
+        try stage(current?.summary ?? ConversationSummary(), "context")
+        try stage(current?.pendingPlan, "pending-intake")
+        try files.moveItem(at: restoreStaging, to: restorePending)
+        // If unpacking is interrupted or temporarily fails, recordURL continues to resolve
+        // every file in the committed generation and subsequent saves follow the same path.
+        try? finishCommittedRestore()
+    }
+
+    private func finishCommittedRestore() throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: restorePending.path) else { return }
+        for name in Self.restoredRecords {
+            let source = restorePending.appendingPathComponent(name + ".json")
+            guard files.fileExists(atPath: source.path) else { continue }
+            let destination = directory.appendingPathComponent(name + ".json")
+            guard Darwin.rename(source.path, destination.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+        // Never recursively delete unrecognized or temporarily inaccessible staged files.
+        guard Darwin.rmdir(restorePending.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
     func markAccountDeletionPending() throws {
         // The defaults lock is also retained if writing the protected marker
@@ -114,7 +187,7 @@ final class LocalVault {
     }
     private func completeAccountDeletionCleanup() throws {
         if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareLocalDirectory()
         if FileManager.default.fileExists(atPath: deletionMarker.path) { try FileManager.default.removeItem(at: deletionMarker) }
         unreadableFiles.removeAll(); recoveryCopies.removeAll()
         deletionDefaults.removeObject(forKey: deletionDefaultsKey)
@@ -122,7 +195,7 @@ final class LocalVault {
     }
     @discardableResult func preserveRecoveryCopy(_ name: String) -> Bool {
         guard !requiresAccountDeletionCleanup else { return false }
-        let source = directory.appendingPathComponent(name + ".json")
+        let source = recordURL(name)
         unreadableFiles.insert(name)
         if let existing = recoveryCopies[name],
            FileManager.default.contentsEqual(atPath: source.path, andPath: existing.path) {

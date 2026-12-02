@@ -18,6 +18,8 @@ D82AD048361F1E2CDA7115FE = { isa = PBXFileReference; lastKnownFileType = "source
 7F859F5B533DA966B271D449 = { isa = PBXBuildFile; fileRef = D82AD048361F1E2CDA7115FE; };
 B784D2B75E9607353C9D9432 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Core/ConversationalIntake.swift"; sourceTree = "<group>"; };
 3E96D138E8A1FD38EC9FF856 = { isa = PBXBuildFile; fileRef = B784D2B75E9607353C9D9432; };
+AFE9A071CC94FFE5F45D6E5E = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Core/HistoryBackup.swift"; sourceTree = "<group>"; };
+B5AEA0CCFCD25FF5AE839916 = { isa = PBXBuildFile; fileRef = AFE9A071CC94FFE5F45D6E5E; };
 7E0774B2DD8CC0AF35CA454E = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Core/LocalVault.swift"; sourceTree = "<group>"; };
 F241310AF2239B604A24C047 = { isa = PBXBuildFile; fileRef = 7E0774B2DD8CC0AF35CA454E; };
 27B31E0553E504ABA8D2B310 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Core/OracleInteraction.swift"; sourceTree = "<group>"; };
@@ -100,6 +102,8 @@ ED0421D7C03993464FA10430 = { isa = PBXFileReference; lastKnownFileType = "source
 C2F90236AC6C14F2D244B712 = { isa = PBXBuildFile; fileRef = ED0421D7C03993464FA10430; };
 F83BEC0CA7ABFA9F99A31AC0 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Services/GiftPushCoordinator.swift"; sourceTree = "<group>"; };
 0AD2C8A4949E87926D091747 = { isa = PBXBuildFile; fileRef = F83BEC0CA7ABFA9F99A31AC0; };
+39A383EBB210B0FFE074F2F7 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Services/HistoryCloudBackup.swift"; sourceTree = "<group>"; };
+5D5701D2663C76C3B6B80E00 = { isa = PBXBuildFile; fileRef = 39A383EBB210B0FFE074F2F7; };
 D76577A8BA045B030BD8599A = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Services/HomeQuestions.swift"; sourceTree = "<group>"; };
 75B266B7A9642FB0BF06CF2C = { isa = PBXBuildFile; fileRef = D76577A8BA045B030BD8599A; };
 8E51DBF45614D11AA84C0EC5 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Services/KeychainStore.swift"; sourceTree = "<group>"; };
@@ -196,6 +200,8 @@ AAAE2095FD8E3FA1AD8875F7 = { isa = PBXFileReference; lastKnownFileType = "source
 0B77E5E4F7CFB30FC448AFB9 = { isa = PBXBuildFile; fileRef = 458DA343CF351A710189AD91; };
 85A686C20CF5424466E74A5D = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Views/GroupIntakeView.swift"; sourceTree = "<group>"; };
 04840FBF67C1A7637ADAF6AD = { isa = PBXBuildFile; fileRef = 85A686C20CF5424466E74A5D; };
+E5A9F19FB7BC4C0147C317A8 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Views/HistoryCloudBackupView.swift"; sourceTree = "<group>"; };
+B07D845F881F98C5917BE892 = { isa = PBXBuildFile; fileRef = E5A9F19FB7BC4C0147C317A8; };
 8C2D6782D5487BC856F682EB = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Views/InkTheme.swift"; sourceTree = "<group>"; };
 A610D2D8AFAD6041D279FAAC = { isa = PBXBuildFile; fileRef = 8C2D6782D5487BC856F682EB; };
 DBC60C2872AB143498164C85 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Views/IntakeView.swift"; sourceTree = "<group>"; };
@@ -258,6 +264,7 @@ FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (
     7D3B0B0010DE69D5CDD33A91,
     D82AD048361F1E2CDA7115FE,
     B784D2B75E9607353C9D9432,
+    AFE9A071CC94FFE5F45D6E5E,
     7E0774B2DD8CC0AF35CA454E,
     27B31E0553E504ABA8D2B310,
     A1FF2DC0CAAB8E896C6DCF3A,
@@ -299,6 +306,7 @@ FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (
     55C384363A8589207F9DFF18,
     ED0421D7C03993464FA10430,
     F83BEC0CA7ABFA9F99A31AC0,
+    39A383EBB210B0FFE074F2F7,
     D76577A8BA045B030BD8599A,
     8E51DBF45614D11AA84C0EC5,
     F0B356011F6FAEF59E7D63A4,
@@ -347,6 +355,7 @@ FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (
     AAAE2095FD8E3FA1AD8875F7,
     458DA343CF351A710189AD91,
     85A686C20CF5424466E74A5D,
+    E5A9F19FB7BC4C0147C317A8,
     8C2D6782D5487BC856F682EB,
     DBC60C2872AB143498164C85,
     A9908ED988795AD060EACED1,
@@ -382,6 +391,7 @@ FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (
     D3BE21BD4D21D6E24F04ACAE,
     7F859F5B533DA966B271D449,
     3E96D138E8A1FD38EC9FF856,
+    B5AEA0CCFCD25FF5AE839916,
     F241310AF2239B604A24C047,
     7EAFFA1B1D2E5CD03A97C8D2,
     C3C899EE711D48353C5D67D2,
@@ -423,6 +433,7 @@ FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (
     9A009DCC2D6BEAA937A5DE5E,
     C2F90236AC6C14F2D244B712,
     0AD2C8A4949E87926D091747,
+    5D5701D2663C76C3B6B80E00,
     75B266B7A9642FB0BF06CF2C,
     51E04D8379A6DB36BF561F9F,
     587B702876373BF0CEF258DE,
@@ -471,6 +482,7 @@ FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (
     876ECDAAA3EB1315056096B9,
     0B77E5E4F7CFB30FC448AFB9,
     04840FBF67C1A7637ADAF6AD,
+    B07D845F881F98C5917BE892,
     A610D2D8AFAD6041D279FAAC,
     5DA2F73375E50353D155104C,
     5C710B275462269B0D966C86,
@@ -501,14 +513,14 @@ F01580CCB5F725E4E879D491 = { isa = PBXFrameworksBuildPhase; buildActionMask = 21
 1FA51788B7965A8459664B67 = { isa = XCBuildConfiguration; buildSettings = { SWIFT_VERSION = "5.0"; IPHONEOS_DEPLOYMENT_TARGET = "17.0"; SDKROOT = "iphoneos"; CODE_SIGN_STYLE = "Automatic"; TARGETED_DEVICE_FAMILY = "1,2"; SWIFT_STRICT_CONCURRENCY = "minimal"; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; GCC_C_LANGUAGE_STANDARD = "gnu11"; ENABLE_USER_SCRIPT_SANDBOXING = NO; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; HEADER_SEARCH_PATHS = (
     "$(inherited)",
     "$(SRCROOT)/Vendor/Astronomy",
-); PRODUCT_BUNDLE_IDENTIFIER = "com.lihao.BlindOracle"; BLINDORACLE_SANDBOX = "NO"; BLINDORACLE_APP_DISPLAY_NAME = "瞎子"; BLINDORACLE_APP_DISPLAY_NAME_EN = "BlindOracle"; ORACLE_SERVICE_ENVIRONMENT = "Production"; ORACLE_SERVICE_ENVIRONMENT_RESOLUTION = "ProductionWithSandboxReview"; DEVELOPMENT_TEAM = "A82X46N3WS"; INFOPLIST_FILE = "App/Info.plist"; CODE_SIGN_ENTITLEMENTS = "App/BlindOracle.entitlements"; CURRENT_PROJECT_VERSION = 20; MARKETING_VERSION = 4.3.19; ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon"; SWIFT_OBJC_BRIDGING_HEADER = "App/BlindOracle-Bridging-Header.h"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ORACLE_APNS_ENVIRONMENT = "development"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; GCC_PREPROCESSOR_DEFINITIONS = (
+); PRODUCT_BUNDLE_IDENTIFIER = "com.lihao.BlindOracle"; BLINDORACLE_SANDBOX = "NO"; BLINDORACLE_APP_DISPLAY_NAME = "瞎子"; BLINDORACLE_APP_DISPLAY_NAME_EN = "BlindOracle"; ORACLE_SERVICE_ENVIRONMENT = "Production"; ORACLE_SERVICE_ENVIRONMENT_RESOLUTION = "ProductionWithSandboxReview"; DEVELOPMENT_TEAM = "A82X46N3WS"; INFOPLIST_FILE = "App/Info.plist"; CODE_SIGN_ENTITLEMENTS = "App/BlindOracle.entitlements"; CURRENT_PROJECT_VERSION = 21; MARKETING_VERSION = "4.3.20"; ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon"; SWIFT_OBJC_BRIDGING_HEADER = "App/BlindOracle-Bridging-Header.h"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ORACLE_APNS_ENVIRONMENT = "development"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; GCC_PREPROCESSOR_DEFINITIONS = (
     "DEBUG=1",
     "$(inherited)",
 ); ENABLE_TESTABILITY = YES; }; name = "Debug"; };
 8AD3BB4A5DF33E553662F892 = { isa = XCBuildConfiguration; buildSettings = { SWIFT_VERSION = "5.0"; IPHONEOS_DEPLOYMENT_TARGET = "17.0"; SDKROOT = "iphoneos"; CODE_SIGN_STYLE = "Automatic"; TARGETED_DEVICE_FAMILY = "1,2"; SWIFT_STRICT_CONCURRENCY = "minimal"; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; GCC_C_LANGUAGE_STANDARD = "gnu11"; ENABLE_USER_SCRIPT_SANDBOXING = NO; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; HEADER_SEARCH_PATHS = (
     "$(inherited)",
     "$(SRCROOT)/Vendor/Astronomy",
-); PRODUCT_BUNDLE_IDENTIFIER = "com.lihao.BlindOracle"; BLINDORACLE_SANDBOX = "NO"; BLINDORACLE_APP_DISPLAY_NAME = "瞎子"; BLINDORACLE_APP_DISPLAY_NAME_EN = "BlindOracle"; ORACLE_SERVICE_ENVIRONMENT = "Production"; ORACLE_SERVICE_ENVIRONMENT_RESOLUTION = "ProductionWithSandboxReview"; DEVELOPMENT_TEAM = "A82X46N3WS"; INFOPLIST_FILE = "App/Info.plist"; CODE_SIGN_ENTITLEMENTS = "App/BlindOracle.entitlements"; CURRENT_PROJECT_VERSION = 20; MARKETING_VERSION = 4.3.19; ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon"; SWIFT_OBJC_BRIDGING_HEADER = "App/BlindOracle-Bridging-Header.h"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ORACLE_APNS_ENVIRONMENT = "production"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)"; }; name = "Release"; };
+); PRODUCT_BUNDLE_IDENTIFIER = "com.lihao.BlindOracle"; BLINDORACLE_SANDBOX = "NO"; BLINDORACLE_APP_DISPLAY_NAME = "瞎子"; BLINDORACLE_APP_DISPLAY_NAME_EN = "BlindOracle"; ORACLE_SERVICE_ENVIRONMENT = "Production"; ORACLE_SERVICE_ENVIRONMENT_RESOLUTION = "ProductionWithSandboxReview"; DEVELOPMENT_TEAM = "A82X46N3WS"; INFOPLIST_FILE = "App/Info.plist"; CODE_SIGN_ENTITLEMENTS = "App/BlindOracle.entitlements"; CURRENT_PROJECT_VERSION = 21; MARKETING_VERSION = "4.3.20"; ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon"; SWIFT_OBJC_BRIDGING_HEADER = "App/BlindOracle-Bridging-Header.h"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ORACLE_APNS_ENVIRONMENT = "production"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)"; }; name = "Release"; };
 60EA43DB068BD71C9709BED5 = { isa = XCConfigurationList; buildConfigurations = (
     1FA51788B7965A8459664B67,
     8AD3BB4A5DF33E553662F892,
@@ -561,6 +573,10 @@ BA408BA1F1A59203EE63D3A3 = { isa = PBXFileReference; lastKnownFileType = "source
 7852CD653924030055CC8C04 = { isa = PBXBuildFile; fileRef = 24AC0153C36E96C49371F1D8; };
 F8740E2609B4B0ABEC8288C9 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Tests/GiftReceiptNotificationTests.swift"; sourceTree = "<group>"; };
 F422651C724E2C8FE74324A3 = { isa = PBXBuildFile; fileRef = F8740E2609B4B0ABEC8288C9; };
+68D31EE5C87661E770C42D69 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Tests/HistoryBackupTests.swift"; sourceTree = "<group>"; };
+5B94BC6DDED49BE523D2052D = { isa = PBXBuildFile; fileRef = 68D31EE5C87661E770C42D69; };
+632C4F7F4BEEF88DCBB329EB = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Tests/HistoryCloudBackupTests.swift"; sourceTree = "<group>"; };
+6B65B125E1C02059FF7EA14B = { isa = PBXBuildFile; fileRef = 632C4F7F4BEEF88DCBB329EB; };
 B88CC46C2C1BF4F14DCC92D5 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Tests/HomeQuestionTests.swift"; sourceTree = "<group>"; };
 E60E676AF4C2705534832167 = { isa = PBXBuildFile; fileRef = B88CC46C2C1BF4F14DCC92D5; };
 C9147CF2BB1E20A3DCC87DA2 = { isa = PBXFileReference; lastKnownFileType = "sourcecode.swift"; path = "Tests/LaunchTimingIntegrationTests.swift"; sourceTree = "<group>"; };
@@ -657,6 +673,8 @@ DFD4894D9D213E0155E03331 = { isa = PBXBuildFile; fileRef = 6F7C2242AC1FABACA52B0
     79C8F1B6F4FC8170C35FD889,
     24AC0153C36E96C49371F1D8,
     F8740E2609B4B0ABEC8288C9,
+    68D31EE5C87661E770C42D69,
+    632C4F7F4BEEF88DCBB329EB,
     B88CC46C2C1BF4F14DCC92D5,
     C9147CF2BB1E20A3DCC87DA2,
     03ECE31C7F69A6DD14D6866E,
@@ -717,6 +735,8 @@ EC2E9EAA9E1CA4B18AE2370A = { isa = PBXSourcesBuildPhase; buildActionMask = 21474
     3F09D9994B7AA981D9A3C01D,
     7852CD653924030055CC8C04,
     F422651C724E2C8FE74324A3,
+    5B94BC6DDED49BE523D2052D,
+    6B65B125E1C02059FF7EA14B,
     E60E676AF4C2705534832167,
     9AAC0CDAAEFA1F4CFA6DDD03,
     D4E0E78DD8A32162315CF6A1,
@@ -890,7 +910,7 @@ BC7E287B75C6D3E574547D08 = { isa = XCConfigurationList; buildConfigurations = (
     62F853339D0D10F1A61A1EFA,
     0DBF25066740E4B8CB8AB751,
 ); defaultConfigurationIsVisible = 0; defaultConfigurationName = "Release"; };
-98F54143AB4E86B28C3AFEE0 = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 2710; TargetAttributes = { 4F6027D858B72CC70E5CC8E9 = { SystemCapabilities = { com.apple.Push = { enabled = 1; }; }; }; }; }; buildConfigurationList = BC7E287B75C6D3E574547D08; compatibilityVersion = "Xcode 14.0"; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = (
+98F54143AB4E86B28C3AFEE0 = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 2710; TargetAttributes = { 4F6027D858B72CC70E5CC8E9 = { SystemCapabilities = { com.apple.Push = { enabled = 1; }; com.apple.iCloud = { enabled = 1; }; }; }; }; }; buildConfigurationList = BC7E287B75C6D3E574547D08; compatibilityVersion = "Xcode 14.0"; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = (
     "zh-Hans",
     "en",
     "Base",

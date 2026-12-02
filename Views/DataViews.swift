@@ -322,6 +322,7 @@ private struct PluginDocumentView: View {
 struct OracleSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var backup: HistoryCloudBackup
 
     var body: some View {
         NavigationStack {
@@ -331,19 +332,32 @@ struct OracleSettingsView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
                             PaperCard {
-                                NavigationLink { AccountView() } label: {
-                                    HStack {
-                                        Label(L10n.text("账号设置", "Account settings"), systemImage: "person.crop.circle")
-                                        Spacer()
-                                        if let user = account.user {
-                                            Text(user.presentationName).font(.footnote).foregroundStyle(InkTheme.secondary).lineLimit(1)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    NavigationLink { AccountView() } label: {
+                                        HStack {
+                                            Label(L10n.text("账号设置", "Account settings"), systemImage: "person.crop.circle")
+                                            Spacer()
+                                            if let user = account.user {
+                                                Text(user.presentationName).font(.footnote).foregroundStyle(InkTheme.secondary).lineLimit(1)
+                                            }
+                                            Image(systemName: "chevron.right").font(.caption)
                                         }
-                                        Image(systemName: "chevron.right").font(.caption)
                                     }
-                                    .font(.system(size: 16, design: .serif))
-                                    .foregroundStyle(InkTheme.ink)
+                                    .accessibilityIdentifier("settingsAccountEntry")
+                                    if account.canAccessMain && backup.isSupported {
+                                        Divider().overlay(InkTheme.line)
+                                        NavigationLink { HistoryCloudBackupView() } label: {
+                                            HStack {
+                                                Label(L10n.text("iCloud 历史备份", "iCloud history backup"), systemImage: "icloud")
+                                                Spacer()
+                                                Image(systemName: "chevron.right").font(.caption)
+                                            }
+                                        }
+                                        .accessibilityIdentifier("settingsCloudBackupEntry")
+                                    }
                                 }
-                                .accessibilityIdentifier("settingsAccountEntry")
+                                .font(.system(size: 16, design: .serif))
+                                .foregroundStyle(InkTheme.ink)
                             }
                             PaperCard {
                                 VStack(alignment: .leading, spacing: 12) {

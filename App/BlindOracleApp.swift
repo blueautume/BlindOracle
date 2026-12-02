@@ -210,6 +210,9 @@ private struct ResolvedBlindOracleRoot: View {
     @StateObject private var store: OracleStore
     @StateObject private var account: AccountStore
     @StateObject private var purchases = AccountPurchaseStore()
+    @StateObject private var cloudBackup: HistoryCloudBackup
+    @State private var showsCloudBackups = false
+    @State private var dismissedBackupOwner: String?
     @Binding private var pendingAppleSignIn: Bool
     @State private var analysisBackgroundExecution = AnalysisBackgroundExecution()
     @State private var chatDraft = ""
@@ -226,6 +229,13 @@ private struct ResolvedBlindOracleRoot: View {
         self.firstLaunchNetwork = firstLaunchNetwork
         self.giftPush = giftPush
         _pendingAppleSignIn = pendingAppleSignIn
+        var supportsCloudBackup = context.environment == .production
+        #if DEBUG
+        if context.source == .debugFixture {
+            supportsCloudBackup = supportsCloudBackup && ProcessInfo.processInfo.arguments.contains("--ui-testing-history-cloud")
+        }
+        #endif
+        _cloudBackup = StateObject(wrappedValue: HistoryCloudBackup(isSupported: supportsCloudBackup))
         let vault = LocalVault.forContext(context)
         let oracle = OracleStore(vault: vault)
         _store = StateObject(wrappedValue: oracle)
@@ -240,6 +250,7 @@ private struct ResolvedBlindOracleRoot: View {
             Group {
                 switch account.accessState {
                 case .authenticated:
+                    if shouldOfferCloudRestore { cloudRestoreBanner }
                     TabView(selection: $store.selectedTab) {
                         ChatView(draft: $chatDraft, showHistory: $showHistory, isRestoringChat: $isRestoringChat)
                             .tabItem { Label(L10n.ui("tab.chat", language: preference.language), systemImage: "bubble.left.and.bubble.right") }.tag(0)
@@ -247,6 +258,12 @@ private struct ResolvedBlindOracleRoot: View {
                             .tabItem { Label(L10n.ui("tab.data", language: preference.language), systemImage: "books.vertical").accessibilityIdentifier("dataTab") }.tag(1)
                     }
                     .sheet(isPresented: $settingsPresented) { OracleSettingsView().id(preference.language) }
+                    .sheet(isPresented: $showsCloudBackups) {
+                        NavigationStack {
+                            HistoryCloudBackupView()
+                                .toolbar { SheetCloseToolbarItem(identifier: "closeHistoryCloudBackup") { showsCloudBackups = false } }
+                        }
+                    }
                 case .restoring: AccountRestoringView()
                 case .recoveryRequired: AccountRecoveryView()
                 case .signedOut:
@@ -280,6 +297,14 @@ private struct ResolvedBlindOracleRoot: View {
         .environmentObject(store)
         .environmentObject(account)
         .environmentObject(purchases)
+        .environmentObject(cloudBackup)
+        .task(id: backupOwnerID) {
+            guard let ownerID = backupOwnerID else { cloudBackup.deactivate(); return }
+            await cloudBackup.configure(ownerID: ownerID, store: store)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .oracleHistoryDidChange)) { notification in
+            if backupOwnerID != nil, notification.object as? OracleStore === store { cloudBackup.localHistoryChanged() }
+        }
         .task {
             if context.source != .debugFixture { purchases.startObserving() }
             await account.restore(); store.refreshCredential()
@@ -293,6 +318,9 @@ private struct ResolvedBlindOracleRoot: View {
         }
         .onChange(of: account.canAccessMain) { _, allowed in
             if !allowed {
+                showsCloudBackups = false
+                dismissedBackupOwner = nil
+                cloudBackup.deactivate()
                 receiptRequest = nil
                 settingsPresented = false
                 showHistory = false
@@ -349,6 +377,7 @@ private struct ResolvedBlindOracleRoot: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .background { analysisBackgroundExecution.protectCurrentWork() }
             if phase == .active {
+                if backupOwnerID != nil { Task { await cloudBackup.refresh() } }
                 store.refreshCredential()
                 Task {
                     if account.canAccessMain {
@@ -362,6 +391,35 @@ private struct ResolvedBlindOracleRoot: View {
             }
         }
     }
+    private var backupOwnerID: String? {
+        guard account.canAccessMain, cloudBackup.isSupported else { return nil }
+        return account.user?.id
+    }
+
+    private var shouldOfferCloudRestore: Bool {
+        guard let owner = backupOwnerID, dismissedBackupOwner != owner, !cloudBackup.snapshots.isEmpty else { return false }
+        return store.messages.isEmpty && store.conversations.allSatisfy(\.isEmpty) && store.runs.isEmpty && store.profiles.isEmpty
+    }
+
+    private var cloudRestoreBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "icloud.and.arrow.down").foregroundStyle(InkTheme.cinnabar)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.text("在 iCloud 找到历史备份", "History backup found in iCloud")).font(.subheadline.weight(.medium))
+                Button(L10n.text("查看备份", "View backups")) { showsCloudBackups = true }
+                    .font(.subheadline)
+                    .accessibilityIdentifier("openDiscoveredCloudBackups")
+            }
+            Spacer()
+            Button { dismissedBackupOwner = backupOwnerID } label: { Image(systemName: "xmark") }
+                .accessibilityLabel(L10n.text("稍后再说", "Maybe later"))
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .padding(.horizontal).padding(.vertical, 4)
+        .background(InkTheme.paper)
+        .accessibilityElement(children: .contain)
+    }
+
     private var showsChatRestoration: Bool {
         isRestoringChat && account.canAccessMain && store.selectedTab == 0
     }
