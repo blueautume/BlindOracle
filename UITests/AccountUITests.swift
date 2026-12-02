@@ -650,12 +650,36 @@ final class AccountUITests: XCTestCase {
         toggle.tap()
         XCTAssertFalse(immediate.exists)
 
-        let snapshot = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "historyBackupSnapshot-")).firstMatch
-        XCTAssertTrue(snapshot.waitForExistence(timeout: 5))
-        reveal(snapshot, app: app)
-        snapshot.tap()
+        let restoreButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "historyBackupRestore-"))
+        let restore = restoreButtons.firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertEqual(restoreButtons.count, 1)
+        let info = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "historyBackupInfo-")).firstMatch
+        reveal(restore, app: app)
+        XCTAssertNotEqual(info.elementType, .button)
+        XCTAssertTrue(info.label.contains("最新"))
+        let actualDate = latest.label.replacingOccurrences(of: "最近云端备份 · ", with: "")
+        XCTAssertFalse(actualDate.isEmpty)
+        XCTAssertTrue(info.label.contains(actualDate))
+        XCTAssertFalse(info.label.contains("份档案"))
+        XCTAssertTrue(restore.label.contains("恢复"))
+        XCTAssertTrue(restore.label.contains("最新"))
+        let sourceDevice = restore.label.components(separatedBy: actualDate + " · ").last ?? ""
+        XCTAssertFalse(sourceDevice.isEmpty)
+        XCTAssertFalse(info.label.contains(sourceDevice))
+        XCTAssertGreaterThanOrEqual(restore.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(restore.frame.width, 44)
+        XCTAssertLessThan(info.frame.maxX, restore.frame.minX)
+
+        info.tap()
+        XCTAssertFalse(alert.exists)
+        let gap = CGVector(dx: (info.frame.maxX + restore.frame.minX) / 2, dy: restore.frame.midY)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(gap).tap()
+        XCTAssertFalse(alert.exists)
+        restore.tap()
         let counts = alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "1 份档案", "10 条推演")).firstMatch
         XCTAssertTrue(counts.waitForExistence(timeout: 5))
+        XCTAssertTrue(counts.label.contains(sourceDevice))
         alert.buttons["合并恢复"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
         let status = app.staticTexts["historyBackupStatus"]
@@ -671,8 +695,8 @@ final class AccountUITests: XCTestCase {
         let discover = app.buttons["openDiscoveredCloudBackups"]
         XCTAssertTrue(discover.waitForExistence(timeout: 15))
         discover.tap()
-        XCTAssertTrue(snapshot.waitForExistence(timeout: 5))
-        snapshot.tap()
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        restore.tap()
         XCTAssertTrue(counts.waitForExistence(timeout: 5))
         alert.buttons["合并恢复"].tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: merged, object: status)], timeout: 10), .completed)

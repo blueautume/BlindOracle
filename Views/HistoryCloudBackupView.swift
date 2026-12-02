@@ -5,7 +5,7 @@ struct HistoryCloudBackupView: View {
     @EnvironmentObject private var backup: HistoryCloudBackup
     @ScaledMetric(relativeTo: .footnote) private var statusIndicatorWidth: CGFloat = 18
     @State private var confirmEnable = false
-    @State private var restoreCandidate: HistoryCloudBackup.Snapshot?
+    @State private var restoreCandidate: HistoryCloudBackup.RestorePoint?
 
     var body: some View {
         ZStack {
@@ -119,38 +119,28 @@ struct HistoryCloudBackupView: View {
     }
 
     @ViewBuilder private var backups: some View {
-        if !backup.snapshots.isEmpty {
+        let points = backup.restorePoints
+        if !points.isEmpty {
+            let showDevice = Set(points.map(\.snapshot.deviceID)).count > 1
             VStack(alignment: .leading, spacing: 8) {
                 SectionEyebrow(text: L10n.text("从备份恢复", "Restore from a backup"))
                     .accessibilityIdentifier("historyBackupRestoreHeading")
-                PaperCard {
+                PaperCard(topPadding: 6, bottomPadding: 6) {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(backup.snapshots) { snapshot in
-                            if snapshot.id != backup.snapshots.first?.id { Divider().overlay(InkTheme.line) }
-                            Button { restoreCandidate = snapshot } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(dateLabel(snapshot.date)).font(.headline)
-                                        Text(snapshot.deviceName).font(.subheadline)
-                                        Text(counts(snapshot)).font(.footnote).foregroundStyle(InkTheme.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "arrow.down.circle").accessibilityHidden(true)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 10).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).foregroundStyle(InkTheme.ink)
-                            .disabled(backup.isBusy || !backup.isAvailable)
-                            .accessibilityIdentifier("historyBackupSnapshot-\(snapshot.id)")
+                        ForEach(points) { point in
+                            if point.id != points.first?.id { Divider().overlay(InkTheme.line) }
+                            restoreRow(point, showDevice: showDevice)
                         }
                     }
                 }
             }
-            .alert(item: $restoreCandidate) { snapshot in
+            .alert(item: $restoreCandidate) { point in
+                let snapshot = point.snapshot
+                let slots = point.slots.map(\.displayTitle).joined(separator: AppLanguage.current.isEnglish ? ", " : "、")
+                let sharedSlots = point.slots.count > 1 ? L10n.text("\n适用档位：\(slots)", "\nRestore points: \(slots)") : ""
                 let detail = L10n.text(
-                    "\(snapshot.deviceName) · \(dateLabel(snapshot.date))\n\(counts(snapshot))\n\n补入本机缺少的记录和聊天消息。已有记录发生冲突时保留本机内容。",
-                    "\(snapshot.deviceName) · \(dateLabel(snapshot.date))\n\(counts(snapshot))\n\nMissing records and chat messages will be added. Existing local records take precedence in a conflict."
+                    "\(dateLabel(snapshot.date)) · \(snapshot.deviceName)\n\(counts(snapshot))\(sharedSlots)\n\n补入本机缺少的记录和聊天消息。已有记录发生冲突时保留本机内容。",
+                    "\(dateLabel(snapshot.date)) · \(snapshot.deviceName)\n\(counts(snapshot))\(sharedSlots)\n\nMissing records and chat messages will be added. Existing local records take precedence in a conflict."
                 )
                 return Alert(title: Text(L10n.text("恢复这份备份？", "Restore this backup?")),
                              message: Text(detail),
@@ -162,6 +152,45 @@ struct HistoryCloudBackupView: View {
         }
     }
 
+    private func restoreRow(_ point: HistoryCloudBackup.RestorePoint, showDevice: Bool) -> some View {
+        let snapshot = point.snapshot
+        let title = displayTitle(for: point)
+        let date = dateLabel(snapshot.date)
+        let source = "\(date) · \(snapshot.deviceName)"
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(showDevice ? source : date).font(.footnote).foregroundStyle(InkTheme.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("historyBackupInfo-\(point.id)")
+            Button { restoreCandidate = point } label: {
+                Image(systemName: "arrow.down.circle")
+                    .font(.title3)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(backup.isBusy || !backup.isAvailable)
+            .accessibilityLabel(L10n.text("恢复\(title)的备份，\(source)", "Restore backup, \(title), \(source)"))
+            .accessibilityIdentifier("historyBackupRestore-\(point.id)")
+        }
+        .foregroundStyle(InkTheme.ink)
+        .padding(.vertical, 6)
+    }
+
+    private func displayTitle(for point: HistoryCloudBackup.RestorePoint) -> String {
+        if point.slots.contains(.latest) { return HistoryBackupRetention.Slot.latest.displayTitle }
+        let now = Date()
+        func distance(_ slot: HistoryBackupRetention.Slot) -> TimeInterval {
+            guard let target = slot.cutoff(asOf: now) else { return .infinity }
+            return abs(point.snapshot.date.timeIntervalSince(target))
+        }
+        let closest = point.slots.min { distance($0) < distance($1) }
+        return closest?.displayTitle ?? L10n.text("备份", "Backup")
+    }
+
     private func dateLabel(_ date: Date) -> String {
         date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLanguage.current.locale))
     }
@@ -169,5 +198,22 @@ struct HistoryCloudBackupView: View {
     private func counts(_ snapshot: HistoryCloudBackup.Snapshot) -> String {
         L10n.text("\(snapshot.conversationCount) 个对话 · \(snapshot.profileCount) 份档案 · \(snapshot.readingCount) 条推演",
                   "Chats: \(snapshot.conversationCount) · Profiles: \(snapshot.profileCount) · Readings: \(snapshot.readingCount)")
+    }
+}
+
+private extension HistoryBackupRetention.Slot {
+    var displayTitle: String {
+        switch self {
+        case .latest: L10n.text("最新", "Latest")
+        case .thirtyMinutes: L10n.text("30 分钟档", "30-minute restore point")
+        case .oneHour: L10n.text("1 小时档", "1-hour restore point")
+        case .sixHours: L10n.text("6 小时档", "6-hour restore point")
+        case .twelveHours: L10n.text("12 小时档", "12-hour restore point")
+        case .oneDay: L10n.text("1 天档", "1-day restore point")
+        case .sevenDays: L10n.text("7 天档", "7-day restore point")
+        case .oneMonth: L10n.text("1 个月档", "1-month restore point")
+        case .sixMonths: L10n.text("6 个月档", "6-month restore point")
+        case .oneYear: L10n.text("1 年档", "1-year restore point")
+        }
     }
 }

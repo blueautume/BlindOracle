@@ -13,7 +13,7 @@ import UIKit
         let conversationCount: Int
         let profileCount: Int
         let readingCount: Int
-        fileprivate let deviceID: String
+        let deviceID: String
         fileprivate let fingerprint: String
 
         fileprivate init?(filename: String, owner: String) {
@@ -52,6 +52,33 @@ import UIKit
         }
     }
 
+    struct RestorePoint: Identifiable {
+        let snapshot: Snapshot
+        let slots: [HistoryBackupRetention.Slot]
+        var id: String { snapshot.id }
+    }
+
+    var restorePoints: [RestorePoint] {
+        let now = Date()
+        var points: [RestorePoint] = []
+        for versions in Dictionary(grouping: snapshots, by: \.deviceID).values {
+            let byDate = Self.versionsByDate(versions)
+            let selected = HistoryBackupRetention.plan(Array(byDate.keys), asOf: now).datesBySlot
+            for version in byDate.values {
+                let slots = HistoryBackupRetention.Slot.allCases.filter { selected[$0] == version.date }
+                if !slots.isEmpty { points.append(RestorePoint(snapshot: version, slots: slots)) }
+            }
+        }
+        return points.sorted { lhs, rhs in
+            if lhs.snapshot.date == rhs.snapshot.date { return lhs.id > rhs.id }
+            return lhs.snapshot.date > rhs.snapshot.date
+        }
+    }
+
+    private static func versionsByDate(_ versions: [Snapshot]) -> [Date: Snapshot] {
+        Dictionary(versions.map { ($0.date, $0) }, uniquingKeysWith: { $0.id > $1.id ? $0 : $1 })
+    }
+
     @Published private(set) var isEnabled = false
     @Published private(set) var isBusy = false
     @Published private(set) var isAvailable = false
@@ -72,6 +99,7 @@ import UIKit
     private var lastAttempt: Date?
     private let defaults: UserDefaults
     private let fixtureRoot: URL?
+    private let fixtureUploadStatus: @Sendable (URL) -> Bool
     private let deviceID: String
     private let network = NWPathMonitor()
     private var consentKey: String? { scope.map { "oracle.historyBackup.consent.v1." + $0.owner } }
@@ -91,14 +119,15 @@ import UIKit
     }
 
     #if DEBUG
-    convenience init(testCloudDirectory: URL, defaults: UserDefaults) {
-        self.init(isSupported: true, fixtureRoot: testCloudDirectory, defaults: defaults)
+    convenience init(testCloudDirectory: URL, defaults: UserDefaults, isUploadConfirmed: @escaping @Sendable (URL) -> Bool = { _ in true }) {
+        self.init(isSupported: true, fixtureRoot: testCloudDirectory, defaults: defaults, fixtureUploadStatus: isUploadConfirmed)
     }
     #endif
 
-    private init(isSupported: Bool, fixtureRoot: URL?, defaults: UserDefaults) {
+    private init(isSupported: Bool, fixtureRoot: URL?, defaults: UserDefaults, fixtureUploadStatus: @escaping @Sendable (URL) -> Bool = { _ in true }) {
         self.isSupported = isSupported
         self.fixtureRoot = fixtureRoot
+        self.fixtureUploadStatus = fixtureUploadStatus
         self.defaults = defaults
         let deviceKey = "oracle.historyBackup.installID.v1"
         if let stored = defaults.string(forKey: deviceKey), UUID(uuidString: stored) != nil { deviceID = stored }
@@ -156,7 +185,10 @@ import UIKit
         if fixture == nil, FileManager.default.ubiquityIdentityToken == nil { defaults.removeObject(forKey: keyPrefix + owner) }
         statusText = L10n.text("正在检查 iCloud…", "Checking iCloud…")
         isBusy = true
-        let resolved = await Task.detached(priority: .utility) { BackupScope.resolve(owner: owner, fixture: fixture) }.value
+        let uploadStatus = fixtureUploadStatus
+        let resolved = await Task.detached(priority: .utility) {
+            BackupScope.resolve(owner: owner, fixture: fixture, isUploadConfirmed: uploadStatus)
+        }.value
         guard generation == revision else { resolved?.invalidate(); return }
         isBusy = false
         guard let resolved, resolved.hasCurrentIdentity else {
@@ -280,52 +312,78 @@ import UIKit
         try check(scope)
         guard isEnabled, let store else { throw CancellationError() }
         dirty = false; retryUpload = true; lastAttempt = Date()
+        let revision = generation
+        let files = try await probe(scope)
+        try requireNetwork()
+        let own = files.filter { $0.snapshot.deviceID == deviceID }
+        if let newest = own.first, newest.snapshot.date > Date() { throw BackupFailure.deviceTime }
+        let receiptKey = "oracle.historyBackup.awaitingRetention.v1." + scope.owner + "." + deviceID
+        // Older builds could stage several files while iCloud was slow. Drain this installation's
+        // queue before writing anything else. A retry captures the latest library from the store.
+        let pending = own.filter { !$0.uploaded }
+        if let waiting = pending.first { defaults.set(waiting.snapshot.id, forKey: receiptKey) }
+        for file in pending {
+            guard try await confirmUpload(file.snapshot, in: scope, revision: revision) else { return }
+        }
         let backup = try store.makeHistoryBackup()
         guard !backup.isEmpty else {
             retryUpload = false
             statusText = L10n.text("本机没有可备份的记录，已有云端版本保留。", "There are no local records to back up. Existing cloud backups are retained.")
             return
         }
-        let revision = generation
-        let files = try await probe(scope)
-        try requireNetwork()
+        // Finish the previous transfer's rotation before staging newer content. Otherwise a library
+        // changing throughout slow uploads could accumulate confirmed versions without ever pruning.
+        if let receipt = defaults.string(forKey: receiptKey),
+           own.contains(where: { $0.snapshot.id == receipt }), let newest = own.first {
+            try await prune(scope, revision: revision, preserving: newest.snapshot)
+            try check(scope, revision: revision)
+            defaults.removeObject(forKey: receiptKey)
+        }
         let fingerprint = try await Task.detached(priority: .utility) { try backup.contentFingerprint() }.value
         try check(scope, revision: revision)
-        let latestHere = files.first { $0.snapshot.deviceID == deviceID }
-        var version: Snapshot
-        if let latestHere, latestHere.snapshot.fingerprint == fingerprint {
-            version = latestHere.snapshot
-            if latestHere.uploaded {
-                retryUpload = false
-                try await prune(scope, revision: revision, preserving: version)
-                try check(scope, revision: revision)
-                statusText = L10n.text("云端已保存本机当前记录。", "Your current local records are backed up in iCloud.")
-                return
-            }
-        } else {
-            version = try Snapshot.make(backup, fingerprint: fingerprint, owner: scope.owner, deviceID: deviceID, deviceName: UIDevice.current.name)
-            let ticket = scope.writeTicket()
-            try await Task.detached(priority: .utility) { try scope.write(backup.encoded(), as: version, ticket: ticket) }.value
+        if let version = own.first?.snapshot, version.fingerprint == fingerprint {
+            retryUpload = false
+            statusText = L10n.text("云端已保存本机当前记录。", "Your current local records are backed up in iCloud.")
+            return
         }
+        let version = try Snapshot.make(backup, fingerprint: fingerprint, owner: scope.owner, deviceID: deviceID, deviceName: UIDevice.current.name)
+        let ticket = scope.writeTicket()
+        try await Task.detached(priority: .utility) { try scope.write(backup.encoded(), as: version, ticket: ticket) }.value
         try check(scope, revision: revision)
+        defaults.set(version.id, forKey: receiptKey)
+        guard try await confirmUpload(version, in: scope, revision: revision) else { return }
+        try await prune(scope, revision: revision, preserving: version)
+        try check(scope, revision: revision)
+        defaults.removeObject(forKey: receiptKey)
+        retryUpload = false
+        statusText = L10n.text("本机记录已备份到 iCloud。", "Your local records are backed up in iCloud.")
+    }
+
+    private func confirmUpload(_ version: Snapshot, in scope: BackupScope, revision: UUID) async throws -> Bool {
         let uploaded = try await scope.waitForUpload(version)
         try check(scope, revision: revision)
         if !uploaded {
             statusText = L10n.text("正在等待 iCloud 确认上传。", "Waiting for iCloud to confirm the upload.")
             scheduleUploadCheck()
-            return
+            return false
         }
         // Update immediately using the confirmed resource status, even if the metadata index lags.
         var confirmed = snapshots.filter { $0.id != version.id }
         confirmed.append(version)
-        snapshots = confirmed.sorted { $0.date > $1.date }
-        retryUpload = false
-        statusText = L10n.text("本机记录已备份到 iCloud。", "Your local records are backed up in iCloud.")
-        try await prune(scope, revision: revision, preserving: version)
+        snapshots = confirmed.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
+        return true
     }
 
     private func prune(_ scope: BackupScope, revision: UUID, preserving version: Snapshot) async throws {
-        let obsolete = snapshots.filter { $0.deviceID == deviceID && $0.id != version.id }.dropFirst(6)
+        let own = snapshots.filter { $0.deviceID == deviceID }
+        let now = Date()
+        guard own.allSatisfy({ $0.date <= now }) else { throw BackupFailure.deviceTime }
+        var byDate = Self.versionsByDate(own)
+        byDate[version.date] = version
+        let plan = HistoryBackupRetention.plan(Array(byDate.keys), asOf: now)
+        var keep = Set(plan.retainedDates.compactMap { byDate[$0]?.id })
+        keep.insert(version.id)
+        let obsolete = own.filter { !keep.contains($0.id) }
         let ticket = scope.writeTicket()
         for old in obsolete {
             try check(scope, revision: revision)
@@ -400,7 +458,7 @@ private struct BackupFile: Sendable {
 }
 
 private enum BackupFailure: Error {
-    case unavailable, offline, pendingDownload, invalid
+    case unavailable, offline, pendingDownload, invalid, deviceTime
     static func message(_ error: Error) -> String {
         let ns = error as NSError
         if ns.domain == NSCocoaErrorDomain, ns.code == NSUbiquitousFileNotUploadedDueToQuotaError {
@@ -410,6 +468,7 @@ private enum BackupFailure: Error {
             return L10n.text("设备空间不足。请释放空间后重试。", "Your device is low on storage. Free some space and try again.")
         }
         switch error as? Self {
+        case .deviceTime: return L10n.text("设备时间早于已有备份，请检查系统日期与时间后重试。", "Your device time is earlier than an existing backup. Check the system date and time, then retry.")
         case .offline: return L10n.text("当前未联网。请联网后重试备份。", "You are offline. Reconnect to try the backup again.")
         case .pendingDownload: return L10n.text("正在等待 iCloud 下载所选备份。请联网后重试。", "Waiting for iCloud to download this backup. Reconnect and try again.")
         case .invalid: return L10n.text("备份文件校验失败，无法恢复。", "This backup failed verification and could not be restored.")
@@ -423,26 +482,27 @@ private enum BackupFailure: Error {
 private final class BackupScope: @unchecked Sendable {
     let owner: String
     let directory: URL
-    let fixture: Bool
+    private let fixtureUploadStatus: (@Sendable (URL) -> Bool)?
+    var fixture: Bool { fixtureUploadStatus != nil }
     private let identity: NSObjectProtocol
     private let lock = NSLock()
     private var active = true
     private var ticket = UUID()
 
-    init(owner: String, container: URL, identity: NSObjectProtocol, fixture: Bool) {
+    init(owner: String, container: URL, identity: NSObjectProtocol, fixtureUploadStatus: (@Sendable (URL) -> Bool)? = nil) {
         self.owner = owner
         self.directory = container.appendingPathComponent("HistoryBackups/v1/" + owner, isDirectory: true)
         self.identity = identity
-        self.fixture = fixture
+        self.fixtureUploadStatus = fixtureUploadStatus
     }
 
-    static func resolve(owner: String, fixture: URL?) -> BackupScope? {
-        if let fixture { return BackupScope(owner: owner, container: fixture, identity: fixture.path as NSString, fixture: true) }
+    static func resolve(owner: String, fixture: URL?, isUploadConfirmed: @escaping @Sendable (URL) -> Bool) -> BackupScope? {
+        if let fixture { return BackupScope(owner: owner, container: fixture, identity: fixture.path as NSString, fixtureUploadStatus: isUploadConfirmed) }
         let manager = FileManager.default
         guard let current = manager.ubiquityIdentityToken,
               let container = manager.url(forUbiquityContainerIdentifier: "iCloud.com.lihao.BlindOracle"),
               current.isEqual(manager.ubiquityIdentityToken) else { return nil }
-        return BackupScope(owner: owner, container: container, identity: current, fixture: false)
+        return BackupScope(owner: owner, container: container, identity: current)
     }
 
     var hasCurrentIdentity: Bool {
@@ -525,11 +585,12 @@ private final class BackupScope: @unchecked Sendable {
         catch let error as NSError where error.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return [] }
         return files.compactMap { url in
             guard let version = HistoryCloudBackup.Snapshot(filename: url.lastPathComponent, owner: owner) else { return nil }
-            return BackupFile(snapshot: version, uploaded: fixture || (try? uploadStatus(url)) == true)
+            return BackupFile(snapshot: version, uploaded: (try? uploadStatus(url)) == true)
         }.sorted(by: Self.newest)
     }
 
     private func uploadStatus(_ url: URL) throws -> Bool {
+        if let fixtureUploadStatus { return fixtureUploadStatus(url) }
         let values = try freshURL(url).resourceValues(forKeys: [.ubiquitousItemUploadingErrorKey, .ubiquitousItemIsUploadedKey, .ubiquitousItemDownloadingStatusKey])
         if let error = values.ubiquitousItemUploadingError { throw error }
         return values.ubiquitousItemIsUploaded == true || values.ubiquitousItemDownloadingStatus == .notDownloaded
@@ -542,8 +603,8 @@ private final class BackupScope: @unchecked Sendable {
     }
 
     func waitForUpload(_ snapshot: HistoryCloudBackup.Snapshot) async throws -> Bool {
-        guard !fixture else { return true }
         let url = directory.appendingPathComponent(snapshot.id)
+        if let fixtureUploadStatus { return fixtureUploadStatus(url) }
         for _ in 0..<8 {
             guard hasCurrentIdentity else { throw CancellationError() }
             if try uploadStatus(url) { return true }
