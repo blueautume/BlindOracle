@@ -236,23 +236,46 @@ final class InteractionUITests: XCTestCase {
 
     @MainActor func testTappingOutsideComposerDismissesKeyboardAndPreservesDraft() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset"]
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reading-library"]
         app.launch()
         let input = app.questionInput
+        let transcript = app.scrollViews["chatTranscript"]
+        XCTAssertTrue(transcript.staticTexts["第10份测试解读。"].waitForExistence(timeout: 15))
         XCTAssertTrue(input.waitForExistence(timeout: 15))
+        let restingBottom = input.frame.maxY
+        let keyboard = app.keyboards.firstMatch
+        func assertComposerRaised(line: UInt = #line) {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5), line: line)
+            let keyboardTop = keyboard.frame.minY
+            if UIDevice.current.userInterfaceIdiom == .phone, keyboardTop < restingBottom {
+                let raised = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    input.frame.maxY <= keyboardTop + 1
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [raised], timeout: 5), .completed,
+                               "Composer bottom \(input.frame.maxY), resting \(restingBottom), keyboard \(keyboard.frame)", line: line)
+            }
+        }
+        func assertComposerRestored(line: UInt = #line) {
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), line: line)
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(input.frame.maxY - restingBottom) <= 3
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed,
+                           "Composer bottom is \(input.frame.maxY), expected \(restingBottom)", line: line)
+        }
         input.tap(); input.typeText("先留下这句话")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        assertComposerRaised()
+        app.staticTexts["chatTitle"].tap()
+        assertComposerRestored()
         XCTAssertEqual(input.value as? String, "先留下这句话")
         input.tap(); input.typeText("，再继续")
         let continuedDraft = try XCTUnwrap(input.value as? String)
         XCTAssertTrue(continuedDraft.contains("先留下这句话"))
         XCTAssertTrue(continuedDraft.contains("，再继续"))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        let transcript = app.scrollViews["chatTranscript"]
+        assertComposerRaised()
+        // The transcript has a 24-point horizontal inset outside every message bubble.
         transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.3)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        assertComposerRestored()
         XCTAssertEqual(input.value as? String, continuedDraft)
         XCTAssertTrue(app.buttons["sendQuestion"].isEnabled)
     }

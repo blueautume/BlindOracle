@@ -15,7 +15,7 @@ struct ChatView: View {
     @State private var selectedReading: ReadingReference?
     @State private var inspectingActivities = false
     @State private var followsLatest = true
-    @State private var composing = false
+    @State private var composerFocus = ComposerFocus()
 
     var body: some View {
         NavigationStack {
@@ -33,7 +33,7 @@ struct ChatView: View {
                     ToolbarItem(placement: .topBarLeading) { historyButton }
                     ToolbarItem(placement: .principal) {
                         HStack(spacing: 6) { titleText; TestEnvironmentBadge() }
-                            .contentShape(Rectangle()).onTapGesture { composing = false }
+                            .contentShape(Rectangle()).onTapGesture { composerFocus.dismiss() }
                             .accessibilityHidden(showHistory)
                     }
                     ToolbarItem(placement: .topBarTrailing) { dataUseButton }
@@ -86,7 +86,7 @@ struct ChatView: View {
                 ReadingResultsSheet(runID: reference.id, messageID: reference.messageID)
             }
         }
-        .onChange(of: store.selectedTab) { _, _ in composing = false }
+        .onChange(of: store.selectedTab) { _, _ in composerFocus.dismiss() }
     }
 
     private var usesWideHeader: Bool {
@@ -107,7 +107,7 @@ struct ChatView: View {
     }
 
     private var historyButton: some View {
-        Button { composing = false; showHistory = true } label: {
+        Button { composerFocus.dismiss(); showHistory = true } label: {
             HistoryMenuIcon().foregroundStyle(InkTheme.ink)
                 .frame(minWidth: usesWideHeader ? 44 : nil, minHeight: usesWideHeader ? 44 : nil).contentShape(Rectangle())
         }
@@ -117,7 +117,7 @@ struct ChatView: View {
 
     private var dataUseButton: some View {
         Button {
-            composing = false
+            composerFocus.dismiss()
             pendingConsentSubmission = false
             aiConsentPresented = true
         } label: {
@@ -129,7 +129,7 @@ struct ChatView: View {
     }
 
     private var newConversationButton: some View {
-        Button { composing = false; store.newConversation() } label: {
+        Button { composerFocus.dismiss(); store.newConversation() } label: {
             Image(systemName: "square.and.pencil").font(.system(size: 17)).foregroundStyle(InkTheme.secondary)
                 .frame(minWidth: usesWideHeader ? 44 : nil, minHeight: usesWideHeader ? 44 : nil).contentShape(Rectangle())
         }
@@ -154,7 +154,7 @@ struct ChatView: View {
                 .overlay(alignment: .trailing) {
                     TestEnvironmentBadge().alignmentGuide(.trailing) { _ in -6 }
                 }
-                .contentShape(Rectangle()).onTapGesture { composing = false }
+                .contentShape(Rectangle()).onTapGesture { composerFocus.dismiss() }
         }
         .buttonStyle(.plain).padding(.horizontal, 12).frame(height: 56)
         .accessibilityHidden(showHistory)
@@ -173,7 +173,7 @@ struct ChatView: View {
           .scrollDismissesKeyboard(.interactively)
           .modifier(TranscriptEdgeEffect())
           .contentShape(Rectangle())
-          .simultaneousGesture(TapGesture().onEnded { composing = false })
+          .simultaneousGesture(TapGesture().onEnded { composerFocus.dismiss() })
           .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
               guard !isWelcomeOnly, abs(value.translation.height) > abs(value.translation.width) else { return }
               followsLatest = false
@@ -213,7 +213,7 @@ struct ChatView: View {
           }
           .onChange(of: store.historyResetID) { _, _ in
               draft = ""; selectedReading = nil; inspectingActivities = false
-              composing = false
+              composerFocus.dismiss()
               followsLatest = true
           }
         }
@@ -387,7 +387,7 @@ struct ChatView: View {
 
     private func tarotClarificationButton(_ suggestion: TarotClarificationSuggestion, messageID: UUID) -> some View {
         Button {
-            composing = false
+            composerFocus.dismiss()
             store.acceptTarotClarification(messageID: messageID)
         } label: {
             Label(L10n.text("补抽 1 张 · \(suggestion.focus)", "Draw 1 clarifier · \(suggestion.focus)"), systemImage: "rectangle.on.rectangle.angled")
@@ -405,7 +405,7 @@ struct ChatView: View {
     }
 
     private var intakeCard: some View {
-        Button { composing = false; store.confirmPendingIntake() } label: {
+        Button { composerFocus.dismiss(); store.confirmPendingIntake() } label: {
             HStack(spacing: 15) {
                 Image(systemName: "doc.text").font(.system(size: 25, weight: .ultraLight)).foregroundStyle(InkTheme.cinnabar)
                 VStack(alignment: .leading, spacing: 5) {
@@ -420,7 +420,7 @@ struct ChatView: View {
     }
 
     private func interactionCard(_ request: OracleInteractionRequest) -> some View {
-        Button { composing = false; store.showInteraction = true } label: {
+        Button { composerFocus.dismiss(); store.showInteraction = true } label: {
             HStack(spacing: 15) {
                 Image(systemName: request.kind == .tarot ? "rectangle.on.rectangle.angled" : request.kind == .coins ? "circle.grid.2x2" : "number")
                     .font(.system(size: 25, weight: .ultraLight)).foregroundStyle(InkTheme.cinnabar)
@@ -452,7 +452,7 @@ struct ChatView: View {
         return VStack(spacing: 8) {
             if store.canRetryAnalysis {
                 Button {
-                    composing = false
+                    composerFocus.dismiss()
                     store.retryAnalysis()
                 } label: {
                     Label(L10n.text("重试", "Retry"), systemImage: "arrow.clockwise")
@@ -468,7 +468,7 @@ struct ChatView: View {
             }
             HStack(alignment: .bottom, spacing: 10) {
                 let prompt = store.isBusy ? L10n.text("想补充什么？", "Add a follow-up…") : L10n.text("说说你想问的事…", "What’s on your mind?")
-                QuestionInput(text: $draft, isEditing: $composing, prompt: prompt, onSend: submit)
+                QuestionInput(text: $draft, focus: composerFocus, prompt: prompt, onSend: submit)
                     .overlay(alignment: .topLeading) {
                         if draft.isEmpty {
                             Text(prompt).font(.system(size: 16, design: .serif))
@@ -501,7 +501,7 @@ struct ChatView: View {
         }.frame(maxWidth: 720).padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 8).frame(maxWidth: .infinity)
             .background {
                 InkTheme.paper.ignoresSafeArea(.container, edges: .bottom)
-                    .contentShape(Rectangle()).onTapGesture { composing = false }
+                    .contentShape(Rectangle()).onTapGesture { composerFocus.dismiss() }
             }
             .overlay(alignment: .top) { Rectangle().fill(InkTheme.line).frame(height: 0.6) }
             .accessibilityElement(children: .contain)
@@ -522,7 +522,7 @@ struct ChatView: View {
             if authorized { performSubmit() }
             else {
                 pendingConsentSubmission = true
-                composing = false
+                composerFocus.dismiss()
                 aiConsentPresented = true
             }
         }
@@ -543,7 +543,7 @@ struct ChatView: View {
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
         draft = ""
-        composing = false
+        composerFocus.dismiss()
         followsLatest = true
         store.send(question)
     }
@@ -588,10 +588,19 @@ private struct MessageBubble: ViewModifier {
     }
 }
 
+/// Resign the chat editor from the user action so UIKit can update the keyboard safe area.
+private final class ComposerFocus {
+    weak var editor: UITextView?
+
+    func dismiss() {
+        editor?.resignFirstResponder()
+    }
+}
+
 /// Keep the composer multiline and route the keyboard's Send action through the same path as the arrow.
 private struct QuestionInput: UIViewRepresentable {
     @Binding var text: String
-    @Binding var isEditing: Bool
+    let focus: ComposerFocus
     let prompt: String
     let onSend: () -> Void
 
@@ -610,6 +619,7 @@ private struct QuestionInput: UIViewRepresentable {
     func makeUIView(context: Context) -> Editor {
         let editor = Editor()
         editor.delegate = context.coordinator
+        focus.editor = editor
         editor.returnKeyType = .send
         editor.enablesReturnKeyAutomatically = true
         editor.backgroundColor = .clear
@@ -630,7 +640,6 @@ private struct QuestionInput: UIViewRepresentable {
         editor.onSend = onSend
         editor.accessibilityLabel = prompt
         coordinator.applyDraft(text, to: editor)
-        if editor.isFirstResponder && !isEditing { editor.resignFirstResponder() }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
@@ -664,9 +673,6 @@ private struct QuestionInput: UIViewRepresentable {
             input.text = textView.text
             textView.invalidateIntrinsicContentSize()
         }
-
-        func textViewDidBeginEditing(_ textView: UITextView) { input.isEditing = true }
-        func textViewDidEndEditing(_ textView: UITextView) { input.isEditing = false }
     }
 }
 
