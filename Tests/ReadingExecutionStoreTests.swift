@@ -11,6 +11,122 @@ import XCTest
         let taskDirectory: URL
     }
 
+    func testExplicitQuoteUsesSelectedReadingOrItsTextAfterDeletion() async throws {
+        let raw = "解释一下这段话。"
+        for deleted in [false, true] {
+            let fixture = try makeFixture(raw: raw, expanded: raw, operation: "answer", coverage: "existing")
+            let store = fixture.store
+            let historicalText = "曾说过“重新推演”，现在只需解释这句话。"
+            let index = try XCTUnwrap(store.messages.firstIndex { $0.id == fixture.reference.id })
+            store.messages[index].content = historicalText
+            if deleted {
+                store.messages[index].deletedRunID = fixture.original.id
+                store.messages[index].runID = nil
+                store.runs.removeAll()
+            }
+            var newer = fixture.original
+            newer.id = UUID()
+            newer.input.question = "另一个无关的推演"
+            store.runs.append(newer)
+            store.messages.append(ChatMessage(role: .user, content: newer.input.question))
+            store.messages.append(ChatMessage(role: .assistant, content: "另一件事的解读", kind: .reading, runID: newer.id))
+
+            let quote = ChatMessageQuote(sourceMessageID: fixture.reference.id, role: .assistant, text: historicalText)
+            XCTAssertTrue(store.send(raw, quote: quote))
+            try await waitUntilIdle(store)
+            let request = try XCTUnwrap(store.messages.last { $0.role == .user })
+            XCTAssertEqual(request.content, raw)
+            XCTAssertEqual(request.userQuote?.sourceMessageID, fixture.reference.id)
+            XCTAssertEqual(request.referenceMessageID, fixture.reference.id)
+            XCTAssertEqual(store.messages.last?.runID, deleted ? nil : fixture.original.id)
+            XCTAssertEqual(store.messages.last?.content, "隔离测试回答。")
+            XCTAssertNil(store.pendingPlan)
+            XCTAssertNil(store.pendingInteraction)
+            XCTAssertEqual(ExecutionStoreURLProtocol.accepts(for: fixture.key), ["application/json", "text/event-stream"])
+            let archived = fixture.vault.load(OracleConversationArchive?.self, from: ConversationHistory.filename, fallback: nil)
+            let saved = archived?.conversations.flatMap(\.messages).first { $0.id == request.id }
+            XCTAssertEqual(saved?.userQuote?.text, historicalText)
+        }
+    }
+
+    func testPendingInteractionSurvivesQuotedAnswerAndIsReplacedByRequestedCalculation() async throws {
+        for calculate in [false, true] {
+            let raw = calculate ? "那算一下下个季度" : "原来的课程安排该如何理解？"
+            let fixture = try makeFixture(raw: raw, expanded: raw, operation: calculate ? "calculate" : "answer",
+                                          coverage: calculate ? "changed" : "existing")
+            var pending = fixture.original.plan
+            pending.question = "另一场尚未抽牌的问事"
+            pending.quotaTaskID = UUID()
+            let interaction = OracleInteractionSession(input: fixture.original.input, plan: pending,
+                requests: [.init(method: .tarot, kind: .tarot, prompt: "选择牌")])
+            fixture.store.pendingInteraction = interaction
+            let quote = ChatMessageQuote(sourceMessageID: fixture.reference.id, role: .assistant, text: fixture.reference.content)
+            XCTAssertTrue(fixture.store.send(raw, quote: quote))
+            try await waitUntilIdle(fixture.store)
+            if calculate {
+                XCTAssertNil(fixture.store.pendingInteraction)
+                let replacement = try XCTUnwrap(fixture.store.pendingPlan)
+                XCTAssertEqual(replacement.question, raw)
+                XCTAssertEqual(replacement.quotedRequestID, fixture.store.messages.last { $0.role == .user }?.id)
+                XCTAssertNotEqual(replacement.quotaTaskID, pending.quotaTaskID)
+            } else {
+                XCTAssertEqual(fixture.store.pendingInteraction?.id, interaction.id)
+                XCTAssertEqual(fixture.store.pendingInteraction?.plan.quotaTaskID, pending.quotaTaskID)
+                XCTAssertNil(fixture.store.pendingPlan)
+                XCTAssertEqual(fixture.store.messages.last?.runID, fixture.original.id)
+            }
+        }
+    }
+
+    func testQuotedProfileCorrectionKeepsSourceChatAndSelectsItsPerson() throws {
+        let raw = "更正他的出生时间"
+        var sourcePerson = OracleProfile(); sourcePerson.alias = "陈平"
+        var otherPerson = OracleProfile(); otherPerson.alias = "王安"
+        let fixture = try makeFixture(raw: raw, expanded: raw, operation: "collect", coverage: "unknown",
+                                      originalParticipants: [sourcePerson])
+        let store = fixture.store
+        XCTAssertTrue(store.saveProfile(sourcePerson, creating: true))
+        XCTAssertTrue(store.saveProfile(otherPerson, creating: true))
+        let conversationID = store.activeConversationID
+        var otherPlan = fixture.original.plan
+        otherPlan.question = "另一人的未完成问事"
+        otherPlan.draftParticipants = [otherPerson]
+        otherPlan.quotaTaskID = UUID()
+        store.pendingPlan = otherPlan
+        let quote = ChatMessageQuote(sourceMessageID: fixture.reference.id, role: .assistant, text: fixture.reference.content)
+        XCTAssertTrue(store.canPresentProfileCorrection(raw, quote: quote))
+        XCTAssertTrue(store.send(raw, quote: quote))
+        XCTAssertEqual(store.activeConversationID, conversationID)
+        XCTAssertTrue(store.messages.contains { $0.id == quote.sourceMessageID })
+        XCTAssertEqual(store.messages.last { $0.role == .user }?.userQuote, quote)
+        XCTAssertEqual(store.pendingPlan?.profileCorrection?.candidateIDs, [sourcePerson.id])
+        XCTAssertTrue(store.pendingPlan?.profileCorrection?.isStandalone == true)
+        XCTAssertTrue(ExecutionStoreURLProtocol.accepts(for: fixture.key).isEmpty)
+    }
+
+    func testClarificationKeepsQuotedReadingAsAnchor() async throws {
+        let raw = "那这一方面呢？"
+        let fixture = try makeFixture(raw: raw, expanded: raw, operation: "clarify", coverage: "unknown")
+        var unrelated = fixture.original
+        unrelated.id = UUID()
+        fixture.store.runs.append(unrelated)
+        fixture.store.messages.append(ChatMessage(role: .assistant, content: "最近的其它回复", runID: unrelated.id))
+        let quote = ChatMessageQuote(sourceMessageID: fixture.reference.id, role: .assistant, text: fixture.reference.content)
+        XCTAssertTrue(fixture.store.send(raw, quote: quote))
+        try await waitUntilIdle(fixture.store)
+        XCTAssertEqual(fixture.store.pendingTopicClarification?.sourceRunID, fixture.original.id)
+    }
+
+    func testSendRejectsQuoteFromDifferentChatWithoutInterruptingOrAppending() throws {
+        let fixture = try makeFixture(raw: "解释", expanded: "解释原话", operation: "answer", coverage: "existing")
+        let quote = ChatMessageQuote(sourceMessageID: UUID(), role: .assistant, text: "其它会话的文字")
+        let before = fixture.store.messages.map(\.id)
+        XCTAssertFalse(fixture.store.send("为什么？", quote: quote))
+        XCTAssertEqual(fixture.store.messages.map(\.id), before)
+        XCTAssertFalse(fixture.store.isBusy)
+        XCTAssertTrue(ExecutionStoreURLProtocol.accepts(for: fixture.key).isEmpty)
+    }
+
     func testChangedTargetStartsFreshEvenWhenPlannerSaysReplyOrContinuation() async throws {
         let examples: [(String, String, ConversationUnderstanding.Relation)] = [
             ("明天呢", "明天是否有课程安排？", .continuation),

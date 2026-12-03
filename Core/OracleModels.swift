@@ -301,10 +301,18 @@ struct OraclePlan: Codable, Sendable {
     var followUpQuestion: String? = nil
     var tarotClarification: TarotClarificationSuggestion? = nil
     var understanding: ConversationUnderstanding? = nil
+    /// User turn that anchored this reading to a quoted message, including on retries.
+    var quotedRequestID: UUID? = nil
 }
 
 enum ChatRole: String, Codable, Sendable { case user, assistant, system }
 enum ChatMessageKind: String, Codable, Sendable { case text, intake, reading, choice, notice }
+struct ChatMessageQuote: Codable, Equatable, Sendable {
+    let sourceMessageID: UUID
+    let role: ChatRole
+    let text: String
+}
+
 struct ChatMessage: Codable, Identifiable, Sendable {
     var id = UUID()
     var role: ChatRole
@@ -326,6 +334,14 @@ struct ChatMessage: Codable, Identifiable, Sendable {
     /// A proposed correction belongs to the local form. Later AI requests use
     /// the confirmed profile snapshot through their normal inputs.
     var localProfileCorrection: Bool? = nil
+    /// Explicit selection by the user, independent of the planner's inferred reference.
+    var userQuote: ChatMessageQuote? = nil
+    /// Carries the originating request through its clarification without showing a second quote.
+    var clarificationOriginID: UUID? = nil
+
+    var canQuote: Bool {
+        role != .system && localProfileCorrection != true && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var isConversationTurn: Bool {
         guard localProfileCorrection != true, role != .system, kind == .text || kind == .reading,

@@ -8,6 +8,12 @@ struct ConversationPlanningReference: Sendable {
     let run: OracleRun?
     var topicScope: ConversationTopicScope? = nil
 
+    fileprivate static func linkedRun(for reply: ChatMessage?, in runsByID: [UUID: OracleRun]) -> OracleRun? {
+        guard let reply, reply.deletedRunID == nil, let id = reply.runID, let saved = runsByID[id] else { return nil }
+        guard let scope = reply.topicScope else { return saved }
+        return scope.projection(from: saved, question: reply.resolvedQuestion ?? scope.wording)
+    }
+
     static func candidates(in transcript: [ChatMessage], runs: [OracleRun]) -> [Self] {
         let runsByID = Dictionary(runs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var questionsByReplyID: [UUID: String] = [:]
@@ -28,11 +34,7 @@ struct ConversationPlanningReference: Sendable {
             }
             let linked = message.role == .assistant ? message : reply
             if message.role == .user { reply = nil }
-            let run = linked.flatMap { reply -> OracleRun? in
-                guard reply.deletedRunID == nil, let id = reply.runID, let saved = runsByID[id] else { return nil }
-                guard let scope = reply.topicScope else { return saved }
-                return scope.projection(from: saved, question: reply.resolvedQuestion ?? scope.wording)
-            }
+            let run = linkedRun(for: linked, in: runsByID)
             let reference = Self(messageID: message.id, role: message.role,
                                  excerpt: String(message.content.prefix(800)),
                                  resolvedQuestion: (message.resolvedQuestion ?? run?.plan.followUpQuestion ?? run?.input.question
@@ -47,6 +49,75 @@ struct ConversationPlanningReference: Sendable {
             }
         }
         return recent + olderReadings
+    }
+}
+
+struct ResolvedMessageQuote: Sendable {
+    struct Excerpt: Encodable, Sendable {
+        let messageID: UUID
+        let role: ChatRole
+        let date: Date
+        let text: String
+
+        init(_ message: ChatMessage, text: String, byteLimit: Int) {
+            messageID = message.id
+            role = message.role
+            date = message.date
+            if text.utf8.count <= byteLimit {
+                self.text = text
+            } else {
+                var remaining = byteLimit - "…".utf8.count
+                self.text = String(text.prefix { character in
+                    remaining -= String(character).utf8.count
+                    return remaining >= 0
+                }) + "…"
+            }
+        }
+    }
+
+    struct Evidence: Encodable, Sendable {
+        let selected: Excerpt
+        let sameTurn: Excerpt?
+        let recent: [Excerpt]
+    }
+
+    let reference: ConversationPlanningReference
+    let evidence: Evidence
+    var evidenceMessageIDs: Set<UUID> {
+        Set([evidence.selected.messageID] + [evidence.sameTurn?.messageID].compactMap { $0 } + evidence.recent.map(\.messageID))
+    }
+
+    /// Only inspect messages in the current conversation that precede the new user turn.
+    static func resolve(_ quote: ChatMessageQuote?, in transcript: [ChatMessage], runs: [OracleRun]) -> Self? {
+        guard let quote, let index = transcript.firstIndex(where: { $0.id == quote.sourceMessageID }) else { return nil }
+        let source = transcript[index]
+        guard source.role == quote.role, source.canQuote else { return nil }
+        let partner: ChatMessage?
+        if !source.isConversationTurn {
+            partner = nil
+        } else if source.role == .assistant {
+            let question = transcript[..<index].last { $0.role == .user }
+            partner = question?.isConversationTurn == true ? question : nil
+        } else {
+            // Stop at the next user turn, even if that turn was handled exclusively on device.
+            partner = transcript.dropFirst(index + 1).prefix { $0.role != .user }
+                .last { $0.role == .assistant && $0.isConversationTurn }
+        }
+        let reply = source.isConversationTurn && source.role == .assistant ? source : partner
+        let runsByID = Dictionary(runs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let run = ConversationPlanningReference.linkedRun(for: reply, in: runsByID)
+        let question = source.role == .user ? source : partner
+        let reference = ConversationPlanningReference(messageID: source.id, role: source.role, excerpt: String(quote.text.prefix(800)),
+            resolvedQuestion: source.resolvedQuestion ?? run?.plan.followUpQuestion ?? run?.input.question
+                ?? question?.resolvedQuestion ?? question?.content, run: run, topicScope: reply?.topicScope)
+
+        var seen = Set([source.id])
+        if let partner { seen.insert(partner.id) }
+        let recent = transcript.reversed().lazy.filter { $0.isConversationTurn && !seen.contains($0.id) }.prefix(4)
+        let evidence = Evidence(selected: Excerpt(source, text: quote.text, byteLimit: 16 * 1024),
+            sameTurn: partner.map { Excerpt($0, text: $0.content, byteLimit: 4096) },
+            recent: recent.reversed().map { Excerpt($0, text: $0.content, byteLimit: 2048) })
+        return Self(reference: reference, evidence: evidence)
     }
 }
 

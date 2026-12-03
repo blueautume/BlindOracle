@@ -178,8 +178,14 @@ final class InteractionUITests: XCTestCase {
         quote.tap()
         XCTAssertTrue(quote.waitForNonExistence(timeout: 5))
         XCTAssertEqual(input.value as? String, initialDraft)
-        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["sendQuestion"].isEnabled)
+        let pending = app.descendants(matching: .any).matching(identifier: "pendingQuote").firstMatch
+        XCTAssertEqual(pending.label, "我：" + question)
+        app.buttons["removePendingQuote"].tap()
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 5))
+        app.staticTexts["chatTitle"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
 
         transcript.staticTexts[answer].press(forDuration: 1.2)
         guard copy.waitForExistence(timeout: 5) else { return XCTFail("Missing reading menu") }
@@ -209,6 +215,86 @@ final class InteractionUITests: XCTestCase {
         guard paste.waitForExistence(timeout: 5) else { return XCTFail("Missing paste action in composer") }
         paste.tap()
         XCTAssertEqual(input.value as? String, answer + "\n\n" + details)
+    }
+
+    @MainActor func testWholeMessageQuotePreservesDraftAndLinksBackAfterRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reading-library",
+                               "-oracle.appLanguage", "zh-Hans"]
+        app.launch()
+        let transcript = app.scrollViews["chatTranscript"]
+        let input = app.questionInput
+        let keyboard = app.keyboards.firstMatch
+        let pending = app.descendants(matching: .any).matching(identifier: "pendingQuote").firstMatch
+        let remove = app.buttons["removePendingQuote"]
+        let firstSource = "推演删除测试10"
+        let secondSource = "第8份测试解读。"
+        let question = "请解释这个结果的建议。"
+        guard input.waitForExistence(timeout: 15) else { return XCTFail("Missing chat composer") }
+
+        func beginQuote(_ text: String) {
+            let source = transcript.staticTexts[text]
+            for _ in 0..<8 where !source.isHittable {
+                if text == firstSource { transcript.swipeUp(velocity: .slow) }
+                else { transcript.swipeDown(velocity: .slow) }
+            }
+            guard source.isHittable else { return XCTFail("Missing source message: \(text)") }
+            source.press(forDuration: 1.2)
+            let quote = app.buttons["引用"]
+            guard quote.waitForExistence(timeout: 5) else { return XCTFail("Missing quote menu") }
+            quote.tap()
+            XCTAssertTrue(pending.waitForExistence(timeout: 5))
+            XCTAssertEqual(pending.label, (text == firstSource ? "我：" : "瞎子：") + text)
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        }
+
+        beginQuote(firstSource)
+        XCTAssertFalse(app.buttons["sendQuestion"].isEnabled)
+        input.typeText(question)
+        remove.tap()
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, question)
+        app.staticTexts["chatTitle"].tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+
+        beginQuote(firstSource)
+        app.staticTexts["chatTitle"].tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        beginQuote(secondSource)
+        XCTAssertFalse(pending.label.contains(firstSource))
+        XCTAssertEqual(input.value as? String, question)
+        input.typeText("\n")
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+
+        let sentQuotes = transcript.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sentQuote-"))
+        let reference = sentQuotes.firstMatch
+        XCTAssertTrue(reference.waitForExistence(timeout: 8))
+        XCTAssertEqual(reference.label, "瞎子：" + secondSource)
+        let followUp = "谢谢你的解释。"
+        input.tap()
+        input.typeText(followUp)
+        app.buttons["sendQuestion"].tap()
+        XCTAssertTrue(transcript.staticTexts[followUp].waitForExistence(timeout: 8))
+
+        app.terminate()
+        app.launchArguments.removeAll { ["--ui-testing-reset", "--ui-testing-reading-library"].contains($0) }
+        app.launch()
+        guard input.waitForExistence(timeout: 15) else { return XCTFail("History did not restore") }
+        let plainBubble = transcript.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "userBubble-")
+        ).containing(.staticText, identifier: followUp).firstMatch
+        for _ in 0..<8 where !plainBubble.isHittable { transcript.swipeDown() }
+        XCTAssertTrue(plainBubble.exists)
+        XCTAssertEqual(plainBubble.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sentQuote-")).count, 0)
+
+        for _ in 0..<8 where !reference.isHittable { transcript.swipeDown() }
+        XCTAssertTrue(reference.isHittable)
+        XCTAssertEqual(reference.label, "瞎子：" + secondSource)
+        reference.tap()
+        let source = transcript.staticTexts[secondSource]
+        let reachedSource = NSPredicate { _, _ in source.isHittable && transcript.frame.intersects(source.frame) }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: reachedSource, object: nil)], timeout: 5), .completed)
     }
 
     @MainActor func testPastingParagraphsKeepsTheDraftAndLimitsComposerHeightToFiveLines() {

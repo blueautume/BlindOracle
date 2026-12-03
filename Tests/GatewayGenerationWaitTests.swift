@@ -5,6 +5,44 @@ import XCTest
 /// Exercises the managed transport, rather than a credential fixture that
 /// bypasses quota admission. No request reaches a real server or provider.
 @MainActor final class GatewayGenerationWaitTests: XCTestCase {
+    func testExplicitQuoteSurvivesTrimmingAndPlainFollowUpKeepsItsOriginalUserTurn() async throws {
+        let source = ChatMessage(role: .assistant, content: String(repeating: "问🧪", count: 20_000))
+        let sourceQuestion = ChatMessage(role: .user, content: "Original discussion")
+        let condition = ChatMessage(role: .user, content: "We only have the morning now.")
+        let draft = "What should I say?"
+        let quote = ChatMessageQuote(sourceMessageID: source.id, role: source.role, text: source.content)
+        let resolved = try XCTUnwrap(ResolvedMessageQuote.resolve(quote, in: [sourceQuestion, source, condition], runs: []))
+        let history = (0..<160).map { AIConversationTurn(role: "user", content: "Intervening message \($0)") }
+        for selected in [nil, resolved] {
+            let harness = try await WaitHarness.make(mode: .ready)
+            defer { harness.dispose() }
+            let stage = AIQuotaStage(taskID: UUID(), stageID: "answer")
+            _ = try await AIQuotaTaskScope.$stage.withValue(stage) {
+                try await harness.client.followUp(question: draft, run: nil, profile: OracleProfile(),
+                                                  history: history, quote: selected, language: .english) { _ in }
+            }
+            let snapshot = harness.server.snapshot
+            XCTAssertEqual(snapshot.acceptedGenerations, 1)
+            XCTAssertEqual(snapshot.attempts.count, 1)
+            let sent = try assertRequestFitsGateway(XCTUnwrap(snapshot.attempts.first?.body))
+            let last = try XCTUnwrap(sent.last?.content)
+            XCTAssertEqual(sent.dropLast().last?.content, history.last?.content)
+            if selected != nil {
+                XCTAssertTrue(last.hasPrefix(draft))
+                XCTAssertTrue(last.contains(source.id.uuidString))
+                XCTAssertTrue(last.contains(sourceQuestion.content))
+                XCTAssertTrue(last.contains(condition.content))
+                XCTAssertTrue(last.contains("问🧪"))
+                XCTAssertLessThanOrEqual(resolved.evidence.selected.text.utf8.count, 16384)
+                XCTAssertFalse(last.contains(source.content))
+                XCTAssertTrue(sent.first?.content.contains("显式引用") == true)
+            } else {
+                XCTAssertEqual(last, draft)
+                XCTAssertFalse(sent.first?.content.contains("显式引用") == true)
+            }
+        }
+    }
+
     func testOnlyKnownBusyResponsesWaitAndReplayTheSamePreparedRequest() async throws {
         for (status, code) in [(429, "generation_in_progress"), (429, "sandbox_installation_busy"), (409, "stage_running")] {
             let harness = try await WaitHarness.make(mode: .busy(status, code))

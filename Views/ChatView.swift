@@ -9,12 +9,14 @@ struct ChatView: View {
     @Binding var isRestoringChat: Bool
     @State private var topUpPresented = false
     @State private var aiConsentPresented = false
-    @State private var pendingConsentSubmission = false
+    @State private var pendingConsentSubmission: Submission?
     @State private var resumeSubmissionAfterConsent = false
     @State private var checkingAIConsent = false
     @State private var selectedReading: ReadingReference?
     @State private var inspectingActivities = false
     @State private var followsLatest = true
+    @State private var pendingQuote: ChatMessageQuote?
+    @State private var highlightedMessageID: UUID?
     @State private var composerFocus = ComposerFocus()
 
     var body: some View {
@@ -76,9 +78,9 @@ struct ChatView: View {
             .sheet(isPresented: $topUpPresented) { NavigationStack { AccountTopUpView() } }
             .sheet(isPresented: $aiConsentPresented, onDismiss: consentDismissed) {
                 AIDataSharingConsentView(onContinue: {
-                    resumeSubmissionAfterConsent = pendingConsentSubmission
+                    resumeSubmissionAfterConsent = pendingConsentSubmission != nil
                 }, onDecline: {
-                    pendingConsentSubmission = false
+                    pendingConsentSubmission = nil
                     resumeSubmissionAfterConsent = false
                 })
             }
@@ -118,7 +120,7 @@ struct ChatView: View {
     private var dataUseButton: some View {
         Button {
             composerFocus.dismiss()
-            pendingConsentSubmission = false
+            pendingConsentSubmission = nil
             aiConsentPresented = true
         } label: {
             Image(systemName: "hand.raised").font(.system(size: 16)).foregroundStyle(InkTheme.secondary)
@@ -201,9 +203,15 @@ struct ChatView: View {
               guard !isWelcomeOnly, followsLatest, !inspectingActivities, selectedReading == nil, !showHistory else { return }
               withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
           }
+          .task(id: highlightedMessageID) {
+              guard highlightedMessageID != nil else { return }
+              do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+              withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { highlightedMessageID = nil }
+          }
           .onChange(of: store.activitySessionID) { _, _ in inspectingActivities = false }
           .onChange(of: store.activeConversationID) { _, _ in
-              draft = ""; selectedReading = nil; inspectingActivities = false
+              draft = ""; pendingQuote = nil; highlightedMessageID = nil
+              selectedReading = nil; inspectingActivities = false
               followsLatest = true
               Task { @MainActor in
                   await Task.yield()
@@ -212,7 +220,8 @@ struct ChatView: View {
               }
           }
           .onChange(of: store.historyResetID) { _, _ in
-              draft = ""; selectedReading = nil; inspectingActivities = false
+              draft = ""; pendingQuote = nil; highlightedMessageID = nil
+              selectedReading = nil; inspectingActivities = false
               composerFocus.dismiss()
               followsLatest = true
           }
@@ -231,7 +240,7 @@ struct ChatView: View {
             }
             LazyVStack(spacing: 24) {
                 ForEach(store.messages.prefix(activityInsertionIndex)) { message in
-                    messageView(message).id(message.id)
+                    messageView(message, proxy: proxy).id(message.id)
                 }
                 if !store.activities.isEmpty {
                     OracleProcessingView(activities: store.activities, isBusy: store.isBusy) { expanded in
@@ -240,7 +249,7 @@ struct ChatView: View {
                     .id(store.activitySessionID)
                 }
                 ForEach(store.messages.dropFirst(activityInsertionIndex)) { message in
-                    messageView(message).id(message.id)
+                    messageView(message, proxy: proxy).id(message.id)
                 }
             }
             if let session = store.pendingInteraction, let request = session.currentRequest {
@@ -305,21 +314,40 @@ struct ChatView: View {
                 .accessibilityIdentifier("welcomeWordmark")
             // The composer supplies the other 10 points between its outer edge and the input.
             WelcomeQuestions(bottomPadding: height > 0 ? (usesWideHeader ? 22 : 14) : 0) {
-                question in draft = question; submit()
+                question in submitShortcut(question)
             }
         }
         .frame(maxWidth: 430)
     }
 
-    @ViewBuilder private func messageView(_ message: ChatMessage) -> some View {
+    @ViewBuilder private func messageView(_ message: ChatMessage, proxy: ScrollViewProxy) -> some View {
         if message.role == .assistant, message.content.isEmpty,
            message.id == store.activityMessageID, !store.activities.isEmpty {
             EmptyView()
         } else if message.role == .user {
             HStack {
                 Spacer(minLength: 35)
-                Text(message.content).font(.system(size: 16, design: .serif)).lineSpacing(6).foregroundStyle(InkTheme.ink)
-                    .modifier(MessageBubble(message: message))
+                VStack(alignment: .trailing, spacing: 5) {
+                    Text(message.content).font(.system(size: 16, design: .serif)).lineSpacing(6).foregroundStyle(InkTheme.ink)
+                        .modifier(MessageBubble(message: message, highlighted: highlightedMessageID == message.id, onQuote: selectQuote))
+                    if let quote = message.userQuote {
+                        let sourceExists = store.messages.contains { $0.id == quote.sourceMessageID }
+                        Button {
+                            followsLatest = false
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(quote.sourceMessageID, anchor: UnitPoint(x: 0.5, y: 1.0 / 3))
+                            }
+                            highlightedMessageID = quote.sourceMessageID
+                        } label: {
+                            QuoteExcerpt(quote: quote)
+                                .padding(.horizontal, 11).padding(.vertical, 8)
+                                .background(QuoteExcerpt.fill, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain).disabled(!sourceExists)
+                        .accessibilityHint(sourceExists ? L10n.text("查看原消息", "Go to original message") : "")
+                        .accessibilityIdentifier("sentQuote-\(message.id.uuidString)")
+                    }
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("userBubble-\(message.id.uuidString)")
@@ -371,13 +399,13 @@ struct ChatView: View {
                                         .accessibilityIdentifier("retryReading-\(runID.uuidString)")
                                 }
                             } else {
-                                Button { draft = L10n.text("请结合刚才的结果再详细解释一下，给我更具体的建议。", "Please explain the same reading in more detail and give me some practical advice."); submit() } label: { Label(L10n.text("再细说些", "Explain further"), systemImage: "text.bubble") }
+                                Button { submitShortcut(L10n.text("请结合刚才的结果再详细解释一下，给我更具体的建议。", "Please explain the same reading in more detail and give me some practical advice.")) } label: { Label(L10n.text("再细说些", "Explain further"), systemImage: "text.bubble") }
                             }
                         }
                     }.font(.system(size: 11)).foregroundStyle(InkTheme.secondary).padding(.top, 6)
                 }
               }
-              .modifier(MessageBubble(message: message, details: visibleDetails))
+              .modifier(MessageBubble(message: message, details: visibleDetails, highlighted: highlightedMessageID == message.id, onQuote: selectQuote))
               .accessibilityElement(children: .contain)
               .accessibilityIdentifier("assistantBubble-\(message.id.uuidString)")
               Spacer(minLength: 35)
@@ -449,7 +477,7 @@ struct ChatView: View {
         let actionEnabled = hasDraft || stopWithoutSending
         let sendLabel = store.isBusy ? L10n.text("停止并发送追问", "Stop and send follow-up") : L10n.text("发送问题", "Send question")
         let stopLabel = L10n.text("停止回答", "Stop reply")
-        return VStack(spacing: 8) {
+        return VStack(spacing: pendingQuote == nil ? 8 : 6) {
             if store.canRetryAnalysis {
                 Button {
                     composerFocus.dismiss()
@@ -465,6 +493,28 @@ struct ChatView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("retryAnalysis")
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let pendingQuote {
+                HStack(spacing: 8) {
+                    QuoteExcerpt(quote: pendingQuote)
+                        .accessibilityIdentifier("pendingQuote")
+                    Spacer(minLength: 0)
+                    Button {
+                        self.pendingQuote = nil
+                        composerFocus.focus()
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 18, height: 18)
+                            .background(Color(white: 0.573), in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.text("取消引用", "Remove quote"))
+                    .accessibilityIdentifier("removePendingQuote")
+                }
+                .padding(.leading, 12).padding(.trailing, 2).padding(.vertical, 3)
+                .background(QuoteExcerpt.fill, in: RoundedRectangle(cornerRadius: 8))
             }
             HStack(alignment: .bottom, spacing: 10) {
                 let prompt = store.isBusy ? L10n.text("想补充什么？", "Add a follow-up…") : L10n.text("说说你想问的事…", "What’s on your mind?")
@@ -507,21 +557,48 @@ struct ChatView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chatComposerPanel")
     }
+
+    private func selectQuote(_ quote: ChatMessageQuote) {
+        guard store.messages.contains(where: { $0.id == quote.sourceMessageID }) else { return }
+        pendingQuote = quote
+        composerFocus.focus()
+    }
+
+    private struct Submission {
+        let conversationID: UUID
+        let question: String
+        let quote: ChatMessageQuote?
+        let fromComposer: Bool
+    }
+
     private func submit() {
-        guard !checkingAIConsent else { return }
-        let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty else { return }
-        if store.canPresentProfileCorrection(question) {
-            performSubmit()
+        submit(Submission(conversationID: store.activeConversationID, question: draft, quote: pendingQuote, fromComposer: true))
+    }
+
+    private func submitShortcut(_ question: String) {
+        if pendingQuote == nil {
+            draft = question
+            submit()
+            return
+        }
+        submit(Submission(conversationID: store.activeConversationID, question: question, quote: nil, fromComposer: false))
+    }
+
+    private func submit(_ submission: Submission) {
+        let question = submission.question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !checkingAIConsent, !question.isEmpty else { return }
+        if store.canPresentProfileCorrection(question, quote: submission.quote) {
+            performSubmit(submission)
             return
         }
         checkingAIConsent = true
         Task { @MainActor in
             let authorized = await AIDataSharingConsentStore.shared.isAuthorized()
             checkingAIConsent = false
-            if authorized { performSubmit() }
+            guard submission.conversationID == store.activeConversationID else { return }
+            if authorized { performSubmit(submission) }
             else {
-                pendingConsentSubmission = true
+                pendingConsentSubmission = submission
                 composerFocus.dismiss()
                 aiConsentPresented = true
             }
@@ -529,29 +606,46 @@ struct ChatView: View {
     }
 
     private func consentDismissed() {
-        let shouldSend = resumeSubmissionAfterConsent
-        pendingConsentSubmission = false
+        let submission = resumeSubmissionAfterConsent ? pendingConsentSubmission : nil
+        pendingConsentSubmission = nil
         resumeSubmissionAfterConsent = false
-        guard shouldSend else { return }
+        guard let submission else { return }
         Task { @MainActor in
             guard await AIDataSharingConsentStore.shared.isAuthorized() else { return }
-            performSubmit()
+            performSubmit(submission)
         }
     }
 
-    private func performSubmit() {
-        let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty else { return }
-        draft = ""
+    private func performSubmit(_ submission: Submission) {
+        guard submission.conversationID == store.activeConversationID,
+              store.send(submission.question, quote: submission.quote) else { return }
+        if submission.fromComposer, draft == submission.question,
+           pendingQuote == submission.quote {
+            draft = ""
+            pendingQuote = nil
+        }
         composerFocus.dismiss()
         followsLatest = true
-        store.send(question)
+    }
+}
+
+private struct QuoteExcerpt: View {
+    static let fill = Color(white: 0.906)
+    let quote: ChatMessageQuote
+
+    var body: some View {
+        let speaker = quote.role == .user ? L10n.text("我：", "Me: ") : L10n.text("瞎子：", "BlindOracle: ")
+        Text(verbatim: speaker + quote.text)
+            .font(.system(size: 14)).foregroundStyle(Color(white: 0.384))
+            .lineLimit(2).multilineTextAlignment(.leading)
     }
 }
 
 private struct MessageBubble: ViewModifier {
     let message: ChatMessage
     var details: String? = nil
+    let highlighted: Bool
+    let onQuote: (ChatMessageQuote) -> Void
 
     func body(content: Content) -> some View {
         let isUser = message.role == .user
@@ -561,6 +655,7 @@ private struct MessageBubble: ViewModifier {
             .padding(.horizontal, 17).padding(.vertical, 13)
             .background(isUser ? InkTheme.wash : Color.white.opacity(0.65), in: shape)
             .overlay { if !isUser { shape.stroke(InkTheme.line.opacity(0.6), lineWidth: 0.6).allowsHitTesting(false) } }
+            .overlay { if highlighted { shape.strokeBorder(InkTheme.cinnabar.opacity(0.7), lineWidth: 2).allowsHitTesting(false) } }
             .contentShape(.interaction, shape)
             .contentShape(.contextMenuPreview, shape)
             .contextMenu {
@@ -570,10 +665,12 @@ private struct MessageBubble: ViewModifier {
                     } label: {
                         Label(L10n.text("拷贝", "Copy"), systemImage: "doc.on.doc")
                     }
-                    Button {
-                        // Quote is reserved for a future composer action.
-                    } label: {
-                        Label(L10n.text("引用", "Quote"), systemImage: "quote.bubble")
+                    if message.canQuote {
+                        Button {
+                            onQuote(ChatMessageQuote(sourceMessageID: message.id, role: message.role, text: copyText))
+                        } label: {
+                            Label(L10n.text("引用", "Quote"), systemImage: "quote.bubble")
+                        }
                     }
                 }
             }
@@ -588,9 +685,13 @@ private struct MessageBubble: ViewModifier {
     }
 }
 
-/// Resign the chat editor from the user action so UIKit can update the keyboard safe area.
+/// Change first responder from the user action so UIKit can update the keyboard safe area.
 private final class ComposerFocus {
     weak var editor: UITextView?
+
+    func focus() {
+        editor?.becomeFirstResponder()
+    }
 
     func dismiss() {
         editor?.resignFirstResponder()

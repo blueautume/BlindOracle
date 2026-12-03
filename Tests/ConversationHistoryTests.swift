@@ -2,6 +2,54 @@ import XCTest
 @testable import BlindOracle
 
 final class ConversationHistoryTests: XCTestCase {
+    func testExplicitQuoteFindsAnOldExchangeAndKeepsDistinctRecentConditions() throws {
+        let question = message("When can I meet the client?")
+        let run = OracleRun(input: OracleInput(question: question.content, profile: OracleProfile()), plan: plan(question.content))
+        let answer = ChatMessage(role: .assistant, content: "Try the afternoon.", kind: .reading, runID: run.id)
+        let later = (0..<40).map { message("Later question \($0)") }
+        let current = message("They can only meet in the morning.")
+        let local = ChatMessage(role: .user, content: "private profile correction", localProfileCorrection: true)
+        let transcript = [question, answer] + later + [current, local]
+        let quote = ChatMessageQuote(sourceMessageID: answer.id, role: answer.role, text: answer.content)
+        let resolved = try XCTUnwrap(ResolvedMessageQuote.resolve(quote, in: transcript, runs: [run]))
+        XCTAssertEqual(resolved.reference.run?.id, run.id)
+        XCTAssertEqual(resolved.evidence.selected.text, answer.content)
+        XCTAssertEqual(resolved.evidence.sameTurn?.messageID, question.id)
+        XCTAssertEqual(resolved.evidence.recent.last?.messageID, current.id)
+        XCTAssertEqual(resolved.evidenceMessageIDs.count, 6)
+        XCTAssertFalse(resolved.evidenceMessageIDs.contains(local.id))
+        XCTAssertNil(ResolvedMessageQuote.resolve(quote, in: [current], runs: [run]))
+        XCTAssertNil(ResolvedMessageQuote.resolve(ChatMessageQuote(sourceMessageID: local.id, role: local.role, text: local.content),
+                                                 in: transcript, runs: []))
+
+        var sent = message("How should I ask?")
+        sent.userQuote = quote
+        let restored = try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(sent))
+        XCTAssertEqual(restored.userQuote, quote)
+        XCTAssertEqual(restored.content, sent.content)
+        XCTAssertNil(try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(question)).userQuote)
+    }
+
+    func testQuoteOfOwnQuestionKeepsOnlyItsReplyAndDeletedOrStatusSourcesAreTextOnly() throws {
+        let original = message("What should I check?")
+        let run = OracleRun(input: OracleInput(question: original.content, profile: OracleProfile()), plan: plan(original.content))
+        var answer = ChatMessage(role: .assistant, content: "Check the time.", kind: .reading, runID: run.id)
+        let status = ChatMessage(role: .assistant, content: "Details confirmed", kind: .intake, runID: run.id)
+        let other = message("Another topic")
+        let request = ChatMessageQuote(sourceMessageID: original.id, role: .user, text: original.content)
+        let prefix = [original, answer, status, other]
+        let context = try XCTUnwrap(ResolvedMessageQuote.resolve(request, in: prefix, runs: [run]))
+        XCTAssertEqual(context.evidence.sameTurn?.messageID, answer.id)
+        XCTAssertEqual(context.reference.run?.id, run.id)
+        let marker = ChatMessageQuote(sourceMessageID: status.id, role: status.role, text: status.content)
+        let plain = try XCTUnwrap(ResolvedMessageQuote.resolve(marker, in: prefix, runs: [run]))
+        XCTAssertNil(plain.reference.run)
+        XCTAssertNil(plain.evidence.sameTurn)
+        answer.deletedRunID = run.id
+        XCTAssertNil(ResolvedMessageQuote.resolve(request, in: [original, answer], runs: [run])?.reference.run)
+        XCTAssertNil(ResolvedMessageQuote.resolve(request, in: [original, other, answer], runs: [run])?.reference.run)
+    }
+
     private func temporaryVault() throws -> LocalVault {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("history-test-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -817,8 +817,27 @@ struct CastingLocationDraft: Equatable, Sendable {
         plan.methods.contains(.meihua) && plan.meihuaCastingMode == .time ? [] : supplied
     }
 
+    private func retirePreparationReplaced(by plan: OraclePlan) {
+        guard let requestID = plan.quotedRequestID, let old = pendingPlan ?? pendingInteraction?.plan,
+              old.quotedRequestID != requestID else { return }
+        if let taskID = old.quotaTaskID { quotaEndIntents[taskID.uuidString.lowercased()] = "cancelled" }
+        if let index = messages.lastIndex(where: { $0.kind == .intake && $0.runID == nil && $0.deletedRunID == nil }) {
+            messages[index].kind = .notice
+            messages[index].content = L10n.text("这张问事笺已替换，请使用最新的问事笺。", "This form was replaced. Use the latest one.")
+        }
+        pendingPlan = nil
+        pendingInteraction = nil
+        showInteraction = false
+        intakeSessionID = UUID()
+    }
+
     private func prepareConversation(_ proposed: OraclePlan, clarification: String? = nil, pendingAnswer: String? = nil, appendMessage: Bool = true) {
         var plan = proposed
+        if plan.quotedRequestID == nil, case let .planning(requestID) = analysisAttempt, activityMessageID == requestID,
+           let request = messages.first(where: { $0.id == requestID }), explicitQuote(for: request) != nil {
+            plan.quotedRequestID = requestID
+        }
+        retirePreparationReplaced(by: plan)
         // Narrowing a mixed proposal must not promote an optional place into
         // a hard requirement. Meihua's time/two-number location requirement is
         // evaluated separately from the confirmed numbers by the local policy.
@@ -1004,6 +1023,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         }
         let methodScopeChanged = selectsOnlyMethods && Set(base.plan.methods) != methods
         guard needsCalculation || methodScopeChanged else { return false }
+        retirePreparationReplaced(by: plan)
         let newPeople = people.contains { person in !originals.contains { $0.id == person.id } }
         let needsNumbers = OracleInteractionPolicy.requests(for: plan, numbers: input.numbers).contains { $0.kind == .numbers }
         if newPeople || needsNumbers || !report.canProceed || report.assessments.contains(where: { !$0.canExecute }) {
@@ -1196,10 +1216,11 @@ struct CastingLocationDraft: Equatable, Sendable {
         startTarotClarification(offer, base: base, question: question)
     }
 
-    private func startTarotClarification(_ suggestion: TarotClarificationSuggestion, base: OracleRun, question: String) {
+    private func startTarotClarification(_ suggestion: TarotClarificationSuggestion, base: OracleRun, question: String, quotedRequestID: UUID? = nil) {
         quotaTaskID = UUID()
         let clarification = TarotClarificationRequest(focus: suggestion.focus, originalPosition: suggestion.originalPosition, question: question)
         var plan = base.plan
+        plan.quotedRequestID = quotedRequestID
         plan.quotaTaskID = quotaTaskID
         plan.action = "supplement"; plan.baseRunID = base.id; plan.followUpQuestion = question
         plan.tarotClarification = suggestion
@@ -1223,10 +1244,16 @@ struct CastingLocationDraft: Equatable, Sendable {
         return String(focus.prefix(160))
     }
 
-    private func handleTarotClarificationCommand(_ text: String, base: OracleRun) -> Bool {
+    private func handleTarotClarificationCommand(_ text: String, base: OracleRun, quote: ChatMessageQuote? = nil) -> Bool {
         guard let focus = tarotClarificationCommand(text) else { return false }
-        let offer = messages.last.flatMap { tarotClarificationOffer(for: $0) }
-        messages.append(ChatMessage(role: .user, content: text))
+        let offer: TarotClarificationSuggestion?
+        if let quote {
+            offer = messages.first { $0.id == quote.sourceMessageID && $0.runID == base.id }?.tarotClarificationOffer
+        } else {
+            offer = messages.last.flatMap { tarotClarificationOffer(for: $0) }
+        }
+        let message = ChatMessage(role: .user, content: text, userQuote: quote)
+        messages.append(message)
         guard ReadingContextBuilder.canSuggestTarotClarification(for: base) else {
             let content = (base.input.tarotClarificationRounds?.count ?? 0) >= TarotClarificationRequest.maximumRounds
                 ? L10n.text("这次已补完两张牌，可以继续结合这五张牌追问。", "You’ve drawn both clarifying cards. You can ask about any of the five cards.")
@@ -1237,7 +1264,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         let defaultFocus = (base.input.tarotClarificationRounds ?? []).isEmpty ? L10n.text("下一步的行动建议", "What to do next") : L10n.text("行动前最值得核实的条件", "What to check before taking action")
         let suggestion = focus.isEmpty ? offer ?? .init(focus: defaultFocus) : .init(focus: focus)
         let question = focus.isEmpty ? base.plan.followUpQuestion ?? base.input.question : text
-        startTarotClarification(suggestion, base: base, question: question)
+        startTarotClarification(suggestion, base: base, question: question, quotedRequestID: quote == nil ? nil : message.id)
         return true
     }
 
@@ -1272,20 +1299,46 @@ struct CastingLocationDraft: Equatable, Sendable {
         }
     }
 
-    func send(_ question: String) {
+    @discardableResult
+    func send(_ question: String, quote: ChatMessageQuote? = nil) -> Bool {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        guard text.count <= 6000 else { notice = L10n.text("这次问题较长，请先整理到六千字以内。", "Keep your question to 6,000 characters or fewer."); return }
+        guard !text.isEmpty else { return false }
+        guard text.count <= 6000 else { notice = L10n.text("这次问题较长，请先整理到六千字以内。", "Keep your question to 6,000 characters or fewer."); return false }
+        let quotedSource = ResolvedMessageQuote.resolve(quote, in: messages, runs: runs)
+        guard quote == nil || quotedSource != nil else {
+            notice = L10n.text("这条引用在当前对话中已不可用。", "This quote is no longer available in this chat.")
+            return false
+        }
+        sendAccepted(text, quote: quote, source: quotedSource)
+        return true
+    }
+
+    private func sendAccepted(_ text: String, quote: ChatMessageQuote?, source: ResolvedMessageQuote?) {
         let wasBusy = isBusy
         if isBusy { interruptAnalysis(backgroundExpired: false) }
         if isCancellationRequest(text), pendingPlan != nil || pendingInteraction != nil || wasBusy {
-            let message = ChatMessage(role: .user, content: text)
+            let message = ChatMessage(role: .user, content: text, userQuote: quote)
             messages.append(message)
             if pendingPlan != nil || pendingInteraction != nil { cancelPendingReading() }
             else { analysisAttempt = nil; persist() }
             if text.range(of: #"陪我|聊聊|聊一聊|告诉我|给我|想聊|talk|tell me|give me"#, options: [.regularExpression, .caseInsensitive]) != nil {
                 planQuestion(message)
             }
+            return
+        }
+        if let quote, let source {
+            if let request = profileEditRequest(for: text, source: source) {
+                presentProfileCorrection(request, text: text, quote: quote, source: source)
+                return
+            }
+            if pendingPlan == nil, pendingInteraction == nil, let base = source.reference.run, base.input.tarotDraws != nil,
+               handleTarotClarificationCommand(text, base: base, quote: quote) { return }
+
+            // An explicit reply identifies its own topic even if the latest turn was a clarification or an unfinished form.
+            pendingTopicClarification = nil
+            let message = ChatMessage(role: .user, content: text, userQuote: quote)
+            messages.append(message)
+            planQuestion(message)
             return
         }
         if consumeTopicClarification(text) { return }
@@ -1373,13 +1426,14 @@ struct CastingLocationDraft: Equatable, Sendable {
         planQuestion(message)
     }
 
-    func canPresentProfileCorrection(_ question: String) -> Bool {
+    func canPresentProfileCorrection(_ question: String, quote: ChatMessageQuote? = nil) -> Bool {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.count <= 6000 && profileEditRequest(for: text) != nil
+        let source = ResolvedMessageQuote.resolve(quote, in: messages, runs: runs)
+        return text.count <= 6000 && (quote == nil || source != nil) && profileEditRequest(for: text, source: source) != nil
     }
 
-    private func profileEditRequest(for text: String) -> ProfileEditRequest? {
-        let draft = pendingPlan?.draftParticipants ?? []
+    private func profileEditRequest(for text: String, source: ResolvedMessageQuote? = nil) -> ProfileEditRequest? {
+        let draft = source.map { $0.reference.run?.input.readingParticipants ?? [] } ?? pendingPlan?.draftParticipants ?? []
         let saved = Set(profiles.map(\.id))
         return ProfileEditRequest.recognize(text, profiles: profiles + draft.filter { !saved.contains($0.id) },
                                             selfProfileID: selfProfileID)
@@ -1408,9 +1462,9 @@ struct CastingLocationDraft: Equatable, Sendable {
         return plan
     }
 
-    private func presentProfileCorrection(_ request: ProfileEditRequest, text: String) {
-        let previous = pendingPlan
-        let currentPeople = previous.map(initialIntakeParticipants) ?? []
+    private func presentProfileCorrection(_ request: ProfileEditRequest, text: String, quote: ChatMessageQuote? = nil, source: ResolvedMessageQuote? = nil) {
+        let previous = quote == nil ? pendingPlan : nil
+        let currentPeople = source.map { $0.reference.run?.input.readingParticipants ?? [] } ?? previous.map(initialIntakeParticipants) ?? []
         let candidateIDs: [UUID]?
         switch request.target {
         case .selfProfile: candidateIDs = selfProfileID.map { [$0] }
@@ -1420,14 +1474,15 @@ struct CastingLocationDraft: Equatable, Sendable {
         }
         let candidate = candidateIDs.flatMap { ids in
             guard ids.count == 1 else { return nil as OracleProfile? }
+            if quote != nil { return profiles.first { $0.id == ids[0] } }
             return currentPeople.first(where: { $0.id == ids[0] }) ?? profiles.first(where: { $0.id == ids[0] })
         }
-        let priorRun = activeReplyRun ?? latestRun
+        let priorRun = quote == nil ? (activeReplyRun ?? latestRun) : source?.reference.run
         var reading: OraclePlan?
         if let candidate, let previous, previous.profileCorrection?.isStandalone != true,
            currentPeople.contains(where: { $0.id == candidate.id }) {
             reading = previous
-        } else if let candidate, let tail = request.readingQuestion, pendingInteraction == nil {
+        } else if let candidate, let tail = request.readingQuestion, pendingInteraction == nil || quote != nil {
             let recast = ReadingContinuationPolicy.isBareRecastRequest(tail)
             let refresh = ProfileEditRequest.usesUpdatedDetails(tail)
             if recast || refresh, let priorRun,
@@ -1451,7 +1506,9 @@ struct CastingLocationDraft: Equatable, Sendable {
             }
         }
         let standalone = reading == nil
-        if pendingInteraction != nil || (standalone && previous != nil && previous?.profileCorrection?.isStandalone != true) {
+        if quote != nil {
+            quotaTaskID = UUID()
+        } else if pendingInteraction != nil || (standalone && previous != nil && previous?.profileCorrection?.isStandalone != true) {
             newConversation()
         }
         beginActivitySession()
@@ -1462,7 +1519,9 @@ struct CastingLocationDraft: Equatable, Sendable {
                                          question: L10n.text("更正已有档案", "Edit a saved profile"))
         if standalone { plan.draftParticipants = candidate.map { [$0] } ?? [] }
         plan.profileCorrection = ProfileCorrectionIntake(fields: request.fields, candidateIDs: candidateIDs, isStandalone: standalone)
-        messages.append(ChatMessage(role: .user, content: text, localProfileCorrection: true))
+        let message = ChatMessage(role: .user, content: text, localProfileCorrection: true, userQuote: quote)
+        messages.append(message)
+        if quote != nil { plan.quotedRequestID = message.id }
         let prompt = L10n.text("请在问事单里手动更正。点「确认并继续」会保存对已有档案的修改。",
                                "Edit the details in the form. Confirm and continue to save your changes to the existing profile.")
         prepareConversation(plan, clarification: prompt)
@@ -1496,13 +1555,36 @@ struct CastingLocationDraft: Equatable, Sendable {
         plan.draftNewProfileIDs = Set(temporary.map(\.id))
     }
 
+    private func explicitQuote(for message: ChatMessage) -> ChatMessageQuote? {
+        if let quote = message.userQuote { return quote }
+        guard let origin = message.clarificationOriginID else { return nil }
+        return messages.first { $0.id == origin }?.userQuote
+    }
+
+    private func quoteContext(for requestID: UUID?) -> ResolvedMessageQuote? {
+        guard let requestID, let index = messages.firstIndex(where: { $0.id == requestID }),
+              let quote = explicitQuote(for: messages[index]) else { return nil }
+        return ResolvedMessageQuote.resolve(quote, in: Array(messages[..<index]), runs: runs)
+    }
+
+    private func outboundHistory(_ transcript: [ChatMessage], summary: ConversationSummary, language: AppLanguage,
+                                 quote: ResolvedMessageQuote?) -> [AIConversationTurn] {
+        let turns = quote.map { source in
+            let excluded = source.evidenceMessageIDs
+            return transcript.filter { !excluded.contains($0.id) }
+        } ?? transcript
+        return ContextCompressor.history(messages: turns, summary: summary, language: language)
+    }
+
     private func planQuestion(_ message: ChatMessage) {
+        let selectedQuote = explicitQuote(for: message)
         let isPlanningRetry: Bool
         if case .planning(let previousID) = analysisAttempt { isPlanningRetry = previousID == message.id }
         else { isPlanningRetry = false }
         if !isPlanningRetry {
             let parent = pendingPlan?.quotaTaskID ?? pendingInteraction?.plan.quotaTaskID
-            if let parent { quotaTaskID = parent }
+            if selectedQuote != nil { quotaTaskID = UUID() }
+            else if let parent { quotaTaskID = parent }
             else if quotaTaskID == nil || (activities.last?.status != .waiting && message.clarifiedQuestion == nil) { quotaTaskID = UUID() }
         }
         let text = message.clarifiedQuestion ?? message.content
@@ -1519,18 +1601,23 @@ struct CastingLocationDraft: Equatable, Sendable {
             guard operationID == id, !Task.isCancelled else { return }
             let isolated = message.startsIndependentTopic == true
             let transcript = isolated ? [] : Array(messages.prefix { $0.id != questionID })
-            let history = isolated ? [] : ContextCompressor.history(messages: transcript, summary: summary, language: replyLanguage)
-            let previousPlan = pendingPlan
+            let quote = ResolvedMessageQuote.resolve(selectedQuote, in: transcript, runs: runs)
+            if selectedQuote != nil && quote == nil {
+                clarifyReadingExecution(L10n.text("这条引用在当前对话中已不可用。", "This quote is no longer available in this chat."))
+                return
+            }
+            let history = isolated ? [] : outboundHistory(transcript, summary: summary, language: replyLanguage, quote: quote)
+            let previousPlan = quote == nil ? pendingPlan : nil
             let usesAI = !usesTestAgent
-            let references = usesAI ? ConversationPlanningReference.candidates(in: transcript, runs: runs) : []
-            if previousPlan == nil, pendingInteraction == nil,
+            let references = quote.map { [$0.reference] } ?? (usesAI ? ConversationPlanningReference.candidates(in: transcript, runs: runs) : [])
+            if quote == nil, previousPlan == nil, pendingInteraction == nil,
                await routeTopicFollowUp(message, transcript: transcript, operation: id, language: replyLanguage) { return }
-            if previousPlan == nil, let (focused, resolved) = singleOtherParticipantFocus(text, references: references, transcript: transcript) {
+            if quote == nil, previousPlan == nil, let (focused, resolved) = singleOtherParticipantFocus(text, references: references, transcript: transcript) {
                 if let index = messages.firstIndex(where: { $0.id == questionID }) { messages[index].resolvedQuestion = resolved }
                 await answerFollowUp(text, history: history, operation: id, run: focused, resolvedQuestion: resolved)
                 return
             }
-            let currentRun = previousPlan == nil && !isolated ? (usesAI ? references.first?.run : latestRun) : nil
+            let currentRun = previousPlan == nil && !isolated ? (usesAI || quote != nil ? references.first?.run : latestRun) : nil
             let target = ReadingContinuationPolicy.participantIntent(in: text, profiles: profiles)
             let scope = ReadingContinuationPolicy.scopeChange(question: text, run: currentRun, profiles: profiles, selfProfileID: selfProfileID)
             var base = scope == .none ? currentRun : nil
@@ -1585,11 +1672,11 @@ struct CastingLocationDraft: Equatable, Sendable {
             }
             let greeting = text.count < 20 && ["你好", "您好", "在吗", "你是谁", "你能做什么", "谢谢", "先聊到这里", "再见"].contains { text.contains($0) }
                 || EnglishConversation.matches(text, #"^(?:hi|hello|hey|thank you|thanks|who are you|what can you do)[.!? ]*$"#)
-            if greeting, !ReadingExecutionPolicy.isExplicitCalculationCommand(text),
+            if quote == nil, greeting, !ReadingExecutionPolicy.isExplicitCalculationCommand(text),
                additionalMethods.isEmpty, methodsMentioned(in: text, positiveRequestsOnly: true).isEmpty {
                 await answerFollowUp(text, history: history, operation: id, run: nil); return
             }
-            if ReadingContinuationPolicy.isMethodConsultation(text), !ReadingExecutionPolicy.isExplicitCalculationCommand(text) {
+            if quote == nil, ReadingContinuationPolicy.isMethodConsultation(text), !ReadingExecutionPolicy.isExplicitCalculationCommand(text) {
                 await answerFollowUp(text, history: history, operation: id, run: base, resolvedQuestion: text)
                 return
             }
@@ -1597,7 +1684,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             if usesAI {
                 do {
                     plan = try await AIQuotaTaskScope.$stage.withValue(quotaStage("plan:" + questionID.uuidString.lowercased())) {
-                        try await self.client.plan(question: message.content, clarifiedQuestion: message.clarifiedQuestion, profile: self.profile, plugins: self.registry.descriptors, history: history, profiles: self.profiles, pendingPlan: keepsPendingScope ? self.pendingPlan : nil, existingRun: base, references: references, language: replyLanguage)
+                        try await self.client.plan(question: message.content, clarifiedQuestion: message.clarifiedQuestion, profile: self.profile, plugins: self.registry.descriptors, history: history, profiles: self.profiles, pendingPlan: scopedPending, existingRun: base, references: references, quote: quote, language: replyLanguage)
                     }
                 }
                 catch {
@@ -1607,6 +1694,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                 }
             }
             guard operationID == id, !Task.isCancelled else { return }
+            if quote != nil { plan.quotedRequestID = questionID }
             let requestsFreshReading = ReadingContinuationPolicy.explicitlyRequestsNewReading(text)
             let preservedRecastQuestion = ReadingContinuationPolicy.isBareRecastRequest(text)
                 ? previousPlan?.question ?? base?.input.question ?? currentRun?.input.question : nil
@@ -1715,6 +1803,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             }
             if ReadingContinuationPolicy.isBareRecastRequest(text),
                var fresh = previousPlan ?? (base ?? currentRun)?.plan {
+                fresh.quotedRequestID = quote == nil ? previousPlan?.quotedRequestID : questionID
                 fresh.question = preservedRecastQuestion ?? fresh.question
                 fresh.action = "intake"; fresh.understanding = nil
                 fresh.baseRunID = nil; fresh.followUpQuestion = nil; fresh.resumesPendingQuestion = false
@@ -1824,6 +1913,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                !ReadingContinuationPolicy.requestedCalculationMethods(in: text).isEmpty || !methodChange.isEmpty,
                sameQuestionReference || ReadingContinuationPolicy.isMethodOnlyRequest(text)
                     || !ReadingContinuationPolicy.bareMethodChange(in: text).isEmpty {
+                plan.quotedRequestID = previous.quotedRequestID
                 plan.question = questionUpdatingMethods(previous.question, from: previous.methods, to: plan.methods)
                 plan.subject = previous.subject; plan.relationship = previous.relationship
                 plan.participantIDs = previous.participantIDs; plan.participantNames = previous.participantNames
@@ -1840,6 +1930,7 @@ struct CastingLocationDraft: Equatable, Sendable {
             if keepsPendingScope, let previous = previousPlan, !asksNewQuestion, !methodsMentioned(in: text).isEmpty,
                (!(plan.mandatoryMethods ?? []).isEmpty && Set(plan.mandatoryMethods ?? []) != Set(previous.mandatoryMethods ?? [])) ||
                 ((bareMethodSwitch || ["换成", "改用", "改成", "换用", "改为", "改按"].contains(where: text.contains)) && Set(plan.methods) != Set(previous.methods)) {
+                plan.quotedRequestID = previous.quotedRequestID
                 plan.question = questionUpdatingMethods(previous.question, from: previous.methods, to: plan.methods)
                 if target.names.isEmpty, !target.includesSelf, !target.refersToOther {
                     plan.participantIDs = previous.participantIDs; plan.participantNames = previous.participantNames
@@ -2028,6 +2119,10 @@ struct CastingLocationDraft: Equatable, Sendable {
                 message.topicScope = .init(wording: topic, sourceRunID: anchor.id, personID: pending.personID, selfProfileID: selfProfileID)
             }
         }
+        if message.startsIndependentTopic != true, let origin = messages.first(where: { $0.id == pending.originMessageID }),
+           explicitQuote(for: origin) != nil {
+            message.clarificationOriginID = origin.clarificationOriginID ?? origin.id
+        }
         messages.append(message)
         // planQuestion can resume this same unanswered turn after an interruption.
         planQuestion(message)
@@ -2154,7 +2249,9 @@ struct CastingLocationDraft: Equatable, Sendable {
                 finishOperation()
                 return
             }
-            let anchor = ConversationTopicFollowUp.context(in: Array(messages[..<index]), runs: runs)
+            let anchor = explicitQuote(for: message) == nil
+                ? ConversationTopicFollowUp.context(in: Array(messages[..<index]), runs: runs)
+                : quoteContext(for: message.id)?.reference.run
             let overview = ConversationTopicFollowUp.match(original, people: anchor?.input.readingParticipants ?? [])
             let namedSubject = overview?.label(language: language) ?? ConversationTopicFollowUp.namedSubject(in: original)
             var state = ConversationTopicClarification(originMessageID: message.id,
@@ -2486,24 +2583,25 @@ struct CastingLocationDraft: Equatable, Sendable {
             !(run.plan.baseRunID == nil && $0.role == .user && ReadingContinuationPolicy.isBareRecastRequest($0.content))
         }
         let replyLanguage = EnglishConversation.replyLanguage(in: run.plan.followUpQuestion ?? run.input.question) ?? AppLanguage.current
+        let quote = quoteContext(for: run.plan.quotedRequestID)
         let history: [AIConversationTurn]
         if run.plan.baseRunID != nil, let scope = run.plan.sourceTopicScope {
             let turns = transcript.filter { $0.runID == runID || $0.topicScope?.isSameTopic(as: scope, people: run.input.readingParticipants) == true }
-            history = ContextCompressor.history(messages: turns, summary: .init(), language: replyLanguage)
+            history = outboundHistory(turns, summary: .init(), language: replyLanguage, quote: quote)
         } else if run.plan.baseRunID == nil, let boundary = transcript.lastIndex(where: {
             $0.deletedRunID != nil || ($0.runID != nil && $0.runID != runID)
         }) {
             // A new reading has its own people and inputs. Its synthesis should
             // see the new question and confirmations, without older readings.
-            history = ContextCompressor.history(messages: Array(transcript.suffix(from: transcript.index(after: boundary))), summary: .init(), language: replyLanguage)
+            history = outboundHistory(Array(transcript.suffix(from: transcript.index(after: boundary))), summary: .init(), language: replyLanguage, quote: quote)
         } else {
-            history = ContextCompressor.history(messages: Array(transcript), summary: summary, language: replyLanguage)
+            history = outboundHistory(Array(transcript), summary: summary, language: replyLanguage, quote: quote)
         }
         progress(L10n.text("准备解读已保存的结果", "Preparing to interpret the saved results"))
         persist()
         var synthesis: ReadingSynthesis
         do {
-            synthesis = try await requestAgentReading(run, history: history, language: replyLanguage,
+            synthesis = try await requestAgentReading(run, history: history, quote: quote, language: replyLanguage,
                                                      messageID: messageID, operation: operation)
         } catch {
             guard operationID == operation, !Task.isCancelled else { return }
@@ -2526,7 +2624,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         progress(L10n.text("解读已完成", "Reading complete"), state: .completed)
         finishOperation()
     }
-    private func requestAgentReading(_ run: OracleRun, history: [AIConversationTurn], language: AppLanguage,
+    private func requestAgentReading(_ run: OracleRun, history: [AIConversationTurn], quote: ResolvedMessageQuote?, language: AppLanguage,
                                      messageID: UUID, operation: UUID) async throws -> ReadingSynthesis {
         #if DEBUG
         if usesTestAgent {
@@ -2534,7 +2632,7 @@ struct CastingLocationDraft: Equatable, Sendable {
         }
         #endif
         return try await AIQuotaTaskScope.$stage.withValue(quotaStage("answer")) {
-        try await client.synthesize(run: run, history: history, language: language,
+        try await client.synthesize(run: run, history: history, quote: quote, language: language,
                                            voice: OracleVoiceStyle.current, onProgress: { [weak self] stage in
             await self?.readingProgress(stage, runID: run.id, operation: operation)
         }) { [weak self] delta in
@@ -2590,12 +2688,14 @@ struct CastingLocationDraft: Equatable, Sendable {
         let citedQuestion: String?
         var topicScope: ConversationTopicScope?
         var answerHistory = history
+        var quote: ResolvedMessageQuote?
         switch analysisAttempt {
         case let .planning(questionID), let .followUp(questionID, _, _, _):
             let transcript = Array(messages.prefix { $0.id != questionID })
             let request = messages.first { $0.id == questionID }
+            quote = ResolvedMessageQuote.resolve(request.flatMap(explicitQuote), in: transcript, runs: runs)
             let referenceID = request?.referenceMessageID
-            let reference = referenceID.flatMap { id in
+            let reference = quote?.reference ?? referenceID.flatMap { id in
                 ConversationPlanningReference.candidates(in: transcript, runs: runs).first { $0.messageID == id }
             }
             if let run {
@@ -2607,7 +2707,7 @@ struct CastingLocationDraft: Equatable, Sendable {
                     // advice a follow-up refers to, without importing another reading.
                     let people = run.input.readingParticipants
                     let relevant = transcript.filter { $0.topicScope?.isSameTopic(as: topicScope, people: people) == true }
-                    answerHistory = ContextCompressor.history(messages: relevant, summary: .init())
+                    answerHistory = outboundHistory(relevant, summary: .init(), language: .current, quote: quote)
                 }
             }
             citedQuestion = reference.map { $0.resolvedQuestion ?? $0.excerpt }
@@ -2645,7 +2745,8 @@ struct CastingLocationDraft: Equatable, Sendable {
             let text = try await AIQuotaTaskScope.$stage.withValue(quotaStage("answer")) {
             try await client.followUp(question: question, run: run, profile: profile, history: answerHistory,
                                                 resolvedQuestion: resolvedQuestion, citedQuestion: citedQuestion,
-                                                preparationContext: pendingPreparationContext(), language: replyLanguage, voice: OracleVoiceStyle.current) { [weak self] delta in
+                                                preparationContext: quote == nil ? pendingPreparationContext() : nil,
+                                                quote: quote, language: replyLanguage, voice: OracleVoiceStyle.current) { [weak self] delta in
                 await self?.appendStreamDelta(delta, to: messageID, operation: operation, followUp: true)
             }
             }
@@ -2688,7 +2789,8 @@ struct CastingLocationDraft: Equatable, Sendable {
                 return scope.projection(from: saved, question: question.resolvedQuestion ?? scope.wording)
             }
             let language = EnglishConversation.replyLanguage(in: question.content) ?? AppLanguage.current
-            let history = question.startsIndependentTopic == true ? [] : ContextCompressor.history(messages: Array(messages.prefix(upTo: index)), summary: summary, language: language)
+            let history = question.startsIndependentTopic == true ? [] : outboundHistory(Array(messages[..<index]), summary: summary,
+                                                                                         language: language, quote: quoteContext(for: questionID))
             beginActivitySession(); notice = nil; activityMessageID = replyID
             let operation = UUID(); operationID = operation; phase = .synthesizing
             task = Task { [weak self] in
