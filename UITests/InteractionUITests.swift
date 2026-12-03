@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class InteractionUITests: XCTestCase {
     @MainActor func testLanguagePickerPersistsEnglishAcrossLaunches() {
@@ -14,7 +15,7 @@ final class InteractionUITests: XCTestCase {
         }
 
         let draft = "An unsent question"
-        let input = app.textFields["questionInput"]
+        let input = app.questionInput
         guard input.waitForExistence(timeout: 15) else { return XCTFail("Chat input was not shown") }
         input.tap()
         input.typeText(draft)
@@ -49,9 +50,9 @@ final class InteractionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "-oracle.appLanguage", "en"]
         app.launch()
-        let input = app.textFields["questionInput"]
+        let input = app.questionInput
         XCTAssertTrue(input.waitForExistence(timeout: 15))
-        XCTAssertEqual(input.placeholderValue, "What’s on your mind?")
+        XCTAssertEqual(input.label, "What’s on your mind?")
         input.tap()
         input.typeText("Use only tarot. What should I consider before changing jobs?")
         app.buttons["sendQuestion"].tap()
@@ -109,11 +110,79 @@ final class InteractionUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["savedTarotSpread"].exists)
     }
 
+    @MainActor func testKeyboardSendSubmitsWrappedQuestionOnceWithoutInsertingANewline() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reading-library",
+                               "-oracle.appLanguage", "zh-Hans"]
+        app.launch()
+        let input = app.questionInput
+        let send = app.buttons["sendQuestion"]
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        XCTAssertFalse(send.isEnabled)
+        input.tap()
+        let singleLineHeight = input.frame.height
+        let question = "这个卦象里的建议具体是什么意思？我最近刚接手一个项目，想把接下来一周最该关注的事情理清楚，请结合刚才的结果详细解释一下。"
+        input.typeText(question)
+        XCTAssertEqual(input.value as? String, question)
+        XCTAssertGreaterThan(input.frame.height, singleLineHeight + 5)
+
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let names = ["发送", "Send"]
+        let keyboardSend = keyboard.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN[c] %@ OR identifier IN[c] %@", names, names)
+        ).firstMatch
+        let showsSendKey = keyboardSend.exists
+        if showsSendKey { keyboardSend.tap() } else { input.typeText("\n") }
+
+        let transcript = app.scrollViews["chatTranscript"]
+        let sent = transcript.staticTexts.matching(NSPredicate(format: "label == %@", question))
+        guard sent.firstMatch.waitForExistence(timeout: 8) else {
+            return XCTFail("The keyboard did not send the wrapped question. Draft after Return: \(String(reflecting: input.value))")
+        }
+        XCTAssertTrue(showsSendKey, "The software keyboard should offer its Send action")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        let draft = input.value as? String ?? ""
+        XCTAssertTrue(draft.isEmpty || draft == input.placeholderValue || draft == "说说你想问的事…")
+        XCTAssertFalse(draft.contains("\n"))
+        XCTAssertEqual(sent.count, 1)
+
+        input.tap()
+        input.typeText("   ")
+        XCTAssertFalse(send.isEnabled)
+        input.typeText("\n")
+        XCTAssertEqual(input.value as? String, "   ")
+        XCTAssertEqual(sent.count, 1)
+    }
+
+    @MainActor func testPastingParagraphsKeepsTheDraftAndLimitsComposerHeightToFiveLines() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset"]
+        app.launch()
+        let input = app.questionInput
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        input.tap()
+        let oneLineHeight = input.frame.height
+        let paragraphs = ["先说工作。", "项目刚刚开始。", "周期是三个月。", "目前只有两位同事。",
+                          "希望一周内看到进展。", "我负责协调。", "同事负责技术。", "下周一同步计划。"]
+            .joined(separator: "\n")
+        UIPasteboard.general.string = paragraphs
+        input.press(forDuration: 1.2)
+        let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        XCTAssertEqual(input.value as? String, paragraphs)
+        XCTAssertGreaterThan(input.frame.height, oneLineHeight * 4)
+        XCTAssertLessThanOrEqual(input.frame.height, oneLineHeight * 5 + 1)
+        XCTAssertTrue(app.buttons["sendQuestion"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "userBubble-")).firstMatch.exists)
+    }
+
     @MainActor func testTappingOutsideComposerDismissesKeyboardAndPreservesDraft() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset"]
         app.launch()
-        let input = app.textFields["questionInput"]
+        let input = app.questionInput
         XCTAssertTrue(input.waitForExistence(timeout: 15))
         input.tap(); input.typeText("先留下这句话")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -136,7 +205,7 @@ final class InteractionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset"]
         app.launch()
-        let input = app.textFields["questionInput"]
+        let input = app.questionInput
         XCTAssertTrue(input.waitForExistence(timeout: 15))
         input.tap(); input.typeText("用塔罗看看这次选择有哪些启发")
         app.buttons["sendQuestion"].tap()
@@ -580,7 +649,7 @@ final class InteractionUITests: XCTestCase {
     }
 
     @MainActor private func send(_ question: String, in app: XCUIApplication) {
-        let input = app.textFields["questionInput"]
+        let input = app.questionInput
         XCTAssertTrue(input.waitForExistence(timeout: 15))
         input.tap(); input.typeText(question)
         app.buttons["sendQuestion"].tap()

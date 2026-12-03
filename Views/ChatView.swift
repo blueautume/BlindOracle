@@ -15,7 +15,7 @@ struct ChatView: View {
     @State private var selectedReading: ReadingReference?
     @State private var inspectingActivities = false
     @State private var followsLatest = true
-    @FocusState private var composing: Bool
+    @State private var composing = false
 
     var body: some View {
         NavigationStack {
@@ -469,9 +469,15 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .bottom, spacing: 10) {
-                TextField(store.isBusy ? L10n.text("想补充什么？", "Add a follow-up…") : L10n.text("说说你想问的事…", "What’s on your mind?"), text: $draft, axis: .vertical).lineLimit(1...5)
-                    .font(.system(size: 16, design: .serif)).foregroundStyle(InkTheme.ink).focused($composing)
-                    .submitLabel(.send).onSubmit { submit() }.accessibilityIdentifier("questionInput")
+                let prompt = store.isBusy ? L10n.text("想补充什么？", "Add a follow-up…") : L10n.text("说说你想问的事…", "What’s on your mind?")
+                QuestionInput(text: $draft, isEditing: $composing, prompt: prompt, onSend: submit)
+                    .overlay(alignment: .topLeading) {
+                        if draft.isEmpty {
+                            Text(prompt).font(.system(size: 16, design: .serif))
+                                .foregroundStyle(Color(uiColor: .placeholderText))
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .padding(.leading, 4).padding(.vertical, 10)
                 if store.isBusy && hasDraft {
                     Button { store.stop() } label: {
@@ -542,6 +548,88 @@ struct ChatView: View {
         composing = false
         followsLatest = true
         store.send(question)
+    }
+}
+
+/// Keep the composer multiline and route the keyboard's Send action through the same path as the arrow.
+private struct QuestionInput: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var isEditing: Bool
+    let prompt: String
+    let onSend: () -> Void
+
+    final class Editor: UITextView {
+        var onSend: (() -> Void)?
+
+        override func insertText(_ text: String) {
+            if text == "\n", markedTextRange == nil {
+                onSend?()
+            } else {
+                super.insertText(text)
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Editor {
+        let editor = Editor()
+        editor.delegate = context.coordinator
+        editor.returnKeyType = .send
+        editor.enablesReturnKeyAutomatically = true
+        editor.backgroundColor = .clear
+        editor.textColor = UIColor(InkTheme.ink)
+        let system = UIFont.systemFont(ofSize: 16)
+        editor.font = UIFont(descriptor: system.fontDescriptor.withDesign(.serif) ?? system.fontDescriptor, size: system.pointSize)
+        editor.textContainerInset = .zero
+        editor.textContainer.lineFragmentPadding = 0
+        editor.scrollsToTop = false
+        editor.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        editor.accessibilityIdentifier = "questionInput"
+        return editor
+    }
+
+    func updateUIView(_ editor: Editor, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.input = self
+        editor.onSend = onSend
+        editor.accessibilityLabel = prompt
+        coordinator.applyDraft(text, to: editor)
+        if editor.isFirstResponder && !isEditing { editor.resignFirstResponder() }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0, let font = uiView.font else { return nil }
+        let fit = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(min(max(font.lineHeight, fit.height), font.lineHeight * 5)))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var input: QuestionInput
+        private var lastSyncedText: String?
+        private var applyingDraft = false
+        init(_ input: QuestionInput) { self.input = input }
+
+        func applyDraft(_ draft: String, to editor: Editor) {
+            guard lastSyncedText != draft else { return }
+            lastSyncedText = draft
+            guard editor.text != draft else { return }
+            applyingDraft = true
+            defer { applyingDraft = false }
+            if editor.markedTextRange != nil { editor.unmarkText() }
+            editor.text = draft
+            editor.invalidateIntrinsicContentSize()
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            guard !applyingDraft else { return }
+            lastSyncedText = textView.text
+            input.text = textView.text
+            textView.invalidateIntrinsicContentSize()
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) { input.isEditing = true }
+        func textViewDidEndEditing(_ textView: UITextView) { input.isEditing = false }
     }
 }
 

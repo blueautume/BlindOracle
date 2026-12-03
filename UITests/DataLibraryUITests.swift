@@ -269,7 +269,7 @@ final class DataLibraryUITests: XCTestCase {
     @MainActor private func openChatTab(in app: XCUIApplication) {
         let tab = app.buttons["对话"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 10)); tab.tap()
-        XCTAssertTrue(app.textFields["questionInput"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.questionInput.waitForExistence(timeout: 10))
     }
 
     @MainActor private func profileRows(in app: XCUIApplication) -> XCUIElementQuery {

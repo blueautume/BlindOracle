@@ -6,7 +6,7 @@ final class ReadingContinuationUITests: XCTestCase {
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reset-language",
                                "-oracle.appLanguage", "zh-Hans"]
         app.launch()
-        XCTAssertTrue(app.textFields["questionInput"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.questionInput.waitForExistence(timeout: 15))
         send("最近的工作，该进还是该守？", in: app)
 
         let form = app.scrollViews["intakeFormScroll"]
@@ -25,7 +25,7 @@ final class ReadingContinuationUITests: XCTestCase {
             "--ui-testing-reset-language", "-oracle.appLanguage", "zh-Hans", "--ui-testing-ai-consent-required",
             "--ui-testing-ai-consent-reset", "--ui-testing-ai-consent-suite", UUID().uuidString]
         app.launch()
-        XCTAssertTrue(app.textFields["questionInput"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.questionInput.waitForExistence(timeout: 15))
         send("把陈平的生日改成2001年1月1日", in: app)
 
         let form = app.scrollViews["intakeFormScroll"]
@@ -70,7 +70,7 @@ final class ReadingContinuationUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--ui-testing-local"]
         app.launch()
-        XCTAssertTrue(app.textFields["questionInput"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.questionInput.waitForExistence(timeout: 15))
         let restoredReferences = readingReferenceIDs(in: app)
         send("我接下来应该先做哪件事？", in: app)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "沿用这次已保存的卦象")).firstMatch.waitForExistence(timeout: 15))
@@ -100,7 +100,7 @@ final class ReadingContinuationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset"]
         app.launch()
-        XCTAssertTrue(app.textFields["questionInput"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.questionInput.waitForExistence(timeout: 15))
         send("只用六爻看看这次出行如何安排", in: app)
         let intake = app.buttons["confirmIntake"]
         XCTAssertTrue(intake.waitForExistence(timeout: 15))
@@ -225,12 +225,12 @@ final class ReadingContinuationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reading-library"]
         app.launch()
-        XCTAssertTrue(app.textFields["questionInput"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.questionInput.waitForExistence(timeout: 15))
         return app
     }
 
     @MainActor private func send(_ text: String, in app: XCUIApplication) {
-        let input = app.textFields["questionInput"]
+        let input = app.questionInput
         input.tap(); input.typeText(text)
         app.buttons["sendQuestion"].tap()
     }
