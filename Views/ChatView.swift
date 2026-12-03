@@ -318,19 +318,23 @@ struct ChatView: View {
         } else if message.role == .user {
             HStack {
                 Spacer(minLength: 35)
-                Text(message.content).font(.system(size: 16, design: .serif)).lineSpacing(6).textSelection(.enabled)
-                    .padding(.horizontal, 17).padding(.vertical, 13).foregroundStyle(InkTheme.ink)
-                    .background(InkTheme.wash, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 5, topTrailingRadius: 18))
+                Text(message.content).font(.system(size: 16, design: .serif)).lineSpacing(6).foregroundStyle(InkTheme.ink)
+                    .modifier(MessageBubble(message: message))
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("userBubble-\(message.id.uuidString)")
         } else {
+            let reading = message.runID.flatMap { id in store.runs.first { $0.id == id } }
+            let details = reading?.synthesis?.archivedConflictDetails?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let visibleDetails = details.flatMap { text in
+                message.kind == .reading && !message.content.isEmpty && !text.isEmpty && !message.content.contains(text) ? text : nil
+            }
             HStack(alignment: .bottom, spacing: 0) {
               VStack(alignment: .leading, spacing: 12) {
                 if message.content.isEmpty {
                     Text(L10n.text("稍坐片刻…", "One moment…")).font(.system(size: 16, design: .serif)).foregroundStyle(InkTheme.secondary)
                 } else {
-                    Text(.init(message.content)).font(.system(size: 16, design: .serif)).lineSpacing(6).foregroundStyle(InkTheme.ink).textSelection(.enabled).tint(InkTheme.cinnabar)
+                    Text(.init(message.content)).font(.system(size: 16, design: .serif)).lineSpacing(6).foregroundStyle(InkTheme.ink).tint(InkTheme.cinnabar)
                 }
                 if message.kind == .intake {
                     if message.id == store.pendingIntakeMessageID {
@@ -347,17 +351,13 @@ struct ChatView: View {
                 if message.role == .assistant, let suggestion = store.tarotClarificationOffer(for: message) {
                     tarotClarificationButton(suggestion, messageID: message.id)
                 }
-                if message.kind != .intake, let runID = message.runID, !message.content.isEmpty,
-                   store.runs.contains(where: { $0.id == runID }) {
-                    if message.kind == .reading,
-                       let synthesis = store.runs.first(where: { $0.id == runID })?.synthesis,
-                       let details = synthesis.archivedConflictDetails?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !details.isEmpty, !message.content.contains(details) {
+                if message.kind != .intake, let reading, !message.content.isEmpty {
+                    let runID = reading.id
+                    if let details = visibleDetails {
                         Text(.init(details))
                             .font(.system(size: 16, design: .serif))
                             .lineSpacing(6)
                             .foregroundStyle(InkTheme.ink)
-                            .textSelection(.enabled)
                             .tint(InkTheme.cinnabar)
                             .accessibilityIdentifier("archivedConflictDetails-\(message.id.uuidString)")
                     }
@@ -365,9 +365,9 @@ struct ChatView: View {
                         Button { selectedReading = ReadingReference(id: runID, messageID: message.id) } label: { Label(L10n.text("翻看数据", "View reading"), systemImage: "books.vertical") }
                             .accessibilityIdentifier("readingData-\(message.id.uuidString)")
                         if !store.isBusy {
-                            if let run = store.runs.first(where: { $0.id == runID }), run.synthesis == nil {
+                            if reading.synthesis == nil {
                                 if !store.canRetryAnalysis(for: message.id) {
-                                    Button { store.retrySynthesis(run) } label: { Label(L10n.text("重试解读", "Retry interpretation"), systemImage: "arrow.clockwise") }
+                                    Button { store.retrySynthesis(reading) } label: { Label(L10n.text("重试解读", "Retry interpretation"), systemImage: "arrow.clockwise") }
                                         .accessibilityIdentifier("retryReading-\(runID.uuidString)")
                                 }
                             } else {
@@ -377,9 +377,7 @@ struct ChatView: View {
                     }.font(.system(size: 11)).foregroundStyle(InkTheme.secondary).padding(.top, 6)
                 }
               }
-              .padding(.horizontal, 17).padding(.vertical, 13)
-              .background(.white.opacity(0.65), in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 5, bottomTrailingRadius: 18, topTrailingRadius: 18))
-              .overlay(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 5, bottomTrailingRadius: 18, topTrailingRadius: 18).stroke(InkTheme.line.opacity(0.6), lineWidth: 0.6))
+              .modifier(MessageBubble(message: message, details: visibleDetails))
               .accessibilityElement(children: .contain)
               .accessibilityIdentifier("assistantBubble-\(message.id.uuidString)")
               Spacer(minLength: 35)
@@ -548,6 +546,45 @@ struct ChatView: View {
         composing = false
         followsLatest = true
         store.send(question)
+    }
+}
+
+private struct MessageBubble: ViewModifier {
+    let message: ChatMessage
+    var details: String? = nil
+
+    func body(content: Content) -> some View {
+        let isUser = message.role == .user
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: isUser ? 18 : 5,
+                                           bottomTrailingRadius: isUser ? 5 : 18, topTrailingRadius: 18)
+        content
+            .padding(.horizontal, 17).padding(.vertical, 13)
+            .background(isUser ? InkTheme.wash : Color.white.opacity(0.65), in: shape)
+            .overlay { if !isUser { shape.stroke(InkTheme.line.opacity(0.6), lineWidth: 0.6).allowsHitTesting(false) } }
+            .contentShape(.interaction, shape)
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu {
+                if !message.content.isEmpty {
+                    Button {
+                        UIPasteboard.general.string = copyText
+                    } label: {
+                        Label(L10n.text("拷贝", "Copy"), systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        // Quote is reserved for a future composer action.
+                    } label: {
+                        Label(L10n.text("引用", "Quote"), systemImage: "quote.bubble")
+                    }
+                }
+            }
+    }
+
+    private var copyText: String {
+        guard message.role != .user else { return message.content }
+        return [message.content, details].compactMap { $0 }.map { source in
+            let rendered = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            return rendered.map { String($0.characters) } ?? source
+        }.joined(separator: "\n\n")
     }
 }
 

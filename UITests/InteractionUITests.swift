@@ -155,6 +155,62 @@ final class InteractionUITests: XCTestCase {
         XCTAssertEqual(sent.count, 1)
     }
 
+    @MainActor func testBubbleMenuCopiesReadingTextAndOffersQuoteOnUserMessages() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-local", "--ui-testing-reset", "--ui-testing-reading-library",
+                               "--ui-testing-archived-conflicts", "-oracle.appLanguage", "zh-Hans"]
+        app.launch()
+        let transcript = app.scrollViews["chatTranscript"]
+        let input = app.questionInput
+        let question = "推演删除测试10"
+        let answer = "第10份测试解读。"
+        let details = "原记录分歧：一处倾向先推进，另一处倾向先核对条件。"
+        let copy = app.buttons["拷贝"]
+        let quote = app.buttons["引用"]
+
+        let userText = transcript.staticTexts[question]
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        let initialDraft = input.value as? String
+        for _ in 0..<6 where !userText.isHittable { transcript.swipeUp() }
+        userText.press(forDuration: 1.2)
+        guard quote.waitForExistence(timeout: 5) else { return XCTFail("Missing user message menu") }
+        XCTAssertTrue(copy.isHittable)
+        quote.tap()
+        XCTAssertTrue(quote.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, initialDraft)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(app.buttons["sendQuestion"].isEnabled)
+
+        transcript.staticTexts[answer].press(forDuration: 1.2)
+        guard copy.waitForExistence(timeout: 5) else { return XCTFail("Missing reading menu") }
+        XCTAssertTrue(quote.isHittable)
+        let menu = app.menus.containing(.button, identifier: "引用").firstMatch
+        if menu.exists {
+            XCTAssertEqual(Set(menu.buttons.allElementsBoundByIndex.map(\.label)), ["拷贝", "引用"])
+        }
+        for label in ["查询", "翻译", "搜索网页", "Look Up", "Translate", "Search Web"] {
+            XCTAssertFalse(app.buttons[label].exists)
+        }
+        capture("reading-bubble-menu", in: app)
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+
+        let references = transcript.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "readingData-"))
+        let reference = try XCTUnwrap(references.allElementsBoundByIndex.last)
+        reference.tap()
+        let result = app.staticTexts["runResultsQuestion"]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertEqual(result.label, question)
+        app.buttons["closeRunResults"].tap()
+
+        input.tap()
+        input.press(forDuration: 1.2)
+        let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
+        guard paste.waitForExistence(timeout: 5) else { return XCTFail("Missing paste action in composer") }
+        paste.tap()
+        XCTAssertEqual(input.value as? String, answer + "\n\n" + details)
+    }
+
     @MainActor func testPastingParagraphsKeepsTheDraftAndLimitsComposerHeightToFiveLines() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-local", "--ui-testing-reset"]
